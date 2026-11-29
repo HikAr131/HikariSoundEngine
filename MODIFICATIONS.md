@@ -120,9 +120,11 @@ ended, and starts again by itself then. It restores the default device on its ow
 each branch of the final playback setup reports the fresh mix format, the closest match and the cached format first
 (`hikariOnPlaybackFormats`), and the 1U format check notes its verdict for that setup. When an `Output failure` is
 logged, a separate `Output format` line follows: which branch ran (mix-first, closest-first, closest-retry), whether the
-1U check (`host`) or Windows refused each format, and the three formats as fixed words and numbers. The cached copy is a
-plain `WAVEFORMATEX`, so only its base fields are read. Nothing is accepted or refused differently, and the
-`Output failure` line itself is unchanged.
+1U check (`host`) or Windows refused each format, and the three formats as fixed words and numbers, including every
+field the cached-format comparison looks at. The cached copy is a plain `WAVEFORMATEX`, so only its base fields are
+read. Nothing is accepted or refused differently, and the `Output failure` line itself is unchanged. One case stays
+ambiguous: when Windows refuses the mix format with `AUDCLNT_E_UNSUPPORTED_FORMAT` and activating the client for the
+closest-match retry then fails, upstream hands over only the final `E_FAIL`, and the line reads `mix-first mix windows`.
 
 Host-side handling added in 1.1.1 changes no upstream code. Upstream hands the default back to the device it last
 played to (`sndDevicesRestoreDefaultDevice`: user-selected, most recent playback, most recent, prior, original default);
@@ -130,7 +132,7 @@ its own call is still blocked by the host's default-switch gate, and the host ha
 which also carry each device's own volume. Those records were taken once per ownership, so a device picked in Windows
 while the engine ran was not handed back: closing returned to the device from before the start. A real device picked
 for the console or multimedia role now replaces both media records (with its own level, read before the host opens a
-stream on it), and the saved state is written at once for the guard. Both, because Windows moves console and
+stream on it), and the saved state is written before the audio is restarted, for the guard. Both, because Windows moves console and
 multimedia together and only the first of the two notifications passes the host's duplicate filter; restoring the
 two roles to different devices leaves both on whichever is written last (measured in the test VM). In follow mode
 this is upstream's most recent playback device. When the engine already plays to the picked device (a fixed output),

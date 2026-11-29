@@ -111,11 +111,12 @@ Json::Array fallbackRoleRecords(const Endpoint& e) {
 // the one saved before the engine first played to it when there is one, since upstream then carries the card's level
 // onto it, otherwise the level read now.
 bool adoptChosenDefault(Json::Array& restore, const Json::Array& outputVolumes, unsigned role, const Endpoint& e) {
-    if (!chosenDefaultRecord(role, e.virtualDevice, e.volumeKnown, e.volume, e.muted)) return false;
+    if (!chosenDefaultRole(role, e.virtualDevice)) return false;
     double volume = e.volume;
-    bool muted = e.muted;
+    bool muted = e.muted, known = false;
     for (const auto& saved : outputVolumes)
-        if (saved.at("id").asString() == utf8(e.id)) { volume = saved.at("volume").asNumber(); muted = saved.at("muted").asBool(); break; }
+        if (saved.at("id").asString() == utf8(e.id)) { volume = saved.at("volume").asNumber(); muted = saved.at("muted").asBool(); known = true; break; }
+    if (!known && !usableRecordLevel(e.volumeKnown, e.volume)) return false;
     bool changed = false;
     for (unsigned media : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)}) {
         auto record = Json::object({{"role", media}, {"id", utf8(e.id)}, {"volume", volume}, {"muted", muted}});
@@ -450,12 +451,13 @@ public:
                 }
                 if (mode_ == "follow") remember(id);
             }
+            // The guard restores from the saved state after an abnormal exit, so the new target is saved before the
+            // audio is restarted: stopping the old stream can take a while.
+            if (restoreChanged) persist(false);
             auto before = outputId_; selectOutput();
             const auto selected = findEndpoint(outputId_);
             const bool formatChanged = selected && (!selected->formatSupported || selected->channels != outputChannels_ || selected->sampleRate != outputRate_);
             if (before != outputId_ || captureChanged || formatChanged || !audio_) { stopAudio(); startAudio(); ++reinitCount_; lastReinitReason_ = "device-change"; persist(false); }
-            // The guard restores from the saved state after an abnormal exit, so it gets the new target at once.
-            else if (restoreChanged) persist(false);
         }
         if (waitingForWorker_ && !audioWorkerStuck()) { startAudio(); ++reinitCount_; lastReinitReason_ = "worker-ended"; persist(false); }
         if (audio_) {

@@ -90,18 +90,18 @@ void runOutputRecoveryTests() {
     const WAVEFORMATEX cached = extensible.Format;
     const WAVEFORMATEX legacy{WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 48000 * 8, 8, 32, 0};
     const WAVEFORMATEX pcm{WAVE_FORMAT_PCM, 2, 44100, 44100 * 4, 4, 16, 0};
-    const std::string ext = "ext-float/2/48000/32/32/0x00000003/8";
+    const std::string ext = "ext-float/2/48000/32/32/0x00000003/8/384000/22";
     // Upstream caches a plain WAVEFORMATEX copy: its extension is never read.
-    const std::string cachedExt = "ext/2/48000/32/0/0x00000000/8";
+    const std::string cachedExt = "ext/2/48000/32/0/0x00000000/8/384000/22";
     struct Setup { int closestFirst; const WAVEFORMATEX* mix; const WAVEFORMATEX* closest; HRESULT windows; std::string expected; };
     const Setup setups[] = {
         {0, &extensible.Format, nullptr, S_OK, "mix-first mix ok " + ext + " closest none none cached " + cachedExt},
         {0, &extensible.Format, nullptr, AUDCLNT_E_DEVICE_INVALIDATED, "mix-first mix windows " + ext + " closest none none cached " + cachedExt},
-        {0, &legacy, &extensible.Format, S_OK, "closest-retry mix host float/2/48000/32/0/0x00000000/8 closest ok " + ext + " cached " + cachedExt},
+        {0, &legacy, &extensible.Format, S_OK, "closest-retry mix host float/2/48000/32/0/0x00000000/8/384000/0 closest ok " + ext + " cached " + cachedExt},
         {0, &extensible.Format, &pcm, AUDCLNT_E_UNSUPPORTED_FORMAT,
-            "closest-retry mix windows " + ext + " closest host pcm/2/44100/16/0/0x00000000/4 cached " + cachedExt},
+            "closest-retry mix windows " + ext + " closest host pcm/2/44100/16/0/0x00000000/4/176400/0 cached " + cachedExt},
         {1, &extensible.Format, &pcm, AUDCLNT_E_UNSUPPORTED_FORMAT,
-            "closest-first mix none " + ext + " closest host pcm/2/44100/16/0/0x00000000/4 cached " + cachedExt},
+            "closest-first mix none " + ext + " closest host pcm/2/44100/16/0/0x00000000/4/176400/0 cached " + cachedExt},
         {1, &extensible.Format, &extensible.Format, 0x887C003AL, "closest-first mix none " + ext + " closest windows " + ext + " cached " + cachedExt},
     };
     for (const auto& setup : setups) {

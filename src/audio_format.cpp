@@ -51,10 +51,11 @@ std::string describeAudioFormat(const WAVEFORMATEX* format, bool withExtension) 
             mask = extended->dwChannelMask;
         }
     }
-    char text[96] = {};
-    std::snprintf(text, sizeof(text), "%s/%u/%lu/%u/%u/0x%08lX/%u", kind, static_cast<unsigned>(format->nChannels),
+    // Every field the cached-format comparison looks at is here, so two lines that read the same compared the same.
+    char text[128] = {};
+    std::snprintf(text, sizeof(text), "%s/%u/%lu/%u/%u/0x%08lX/%u/%lu/%u", kind, static_cast<unsigned>(format->nChannels),
         static_cast<unsigned long>(format->nSamplesPerSec), static_cast<unsigned>(format->wBitsPerSample), valid, mask,
-        static_cast<unsigned>(format->nBlockAlign));
+        static_cast<unsigned>(format->nBlockAlign), static_cast<unsigned long>(format->nAvgBytesPerSec), static_cast<unsigned>(format->cbSize));
     return text;
 }
 }

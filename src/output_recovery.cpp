@@ -90,7 +90,9 @@ std::uint64_t playbackInitializeSequence() noexcept {
 bool takePlaybackInitializeReport(std::uint64_t lastSeen, PlaybackInitializeReport& report) noexcept {
     std::lock_guard<std::mutex> lock(playbackReportMutex);
     if (playbackReport.sequence <= lastSeen) return false;
-    report = playbackReport;
+    report.sequence = playbackReport.sequence; report.hr = playbackReport.hr;
+    // The detail is only for the log: without memory for it, the result still goes through.
+    try { report.detail = playbackReport.detail; } catch (...) { report.detail.clear(); }
     return true;
 }
 

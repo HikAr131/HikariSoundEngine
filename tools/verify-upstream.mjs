@@ -93,6 +93,12 @@ if (formatReports.length !== 2 || formatCalls.length !== 2 || formatCalls[0][1] 
       mixFreedAt < playbackGuards[0].index && playbackGuards[0].index < formatCalls[1].index &&
       formatCalls[1].index < playbackGuards[1].index) || playbackGuards[0][1] !== 'pClosestMatch' || playbackGuards[1][1] !== 'pwfx')
   throw new Error('Playback format report must open the closest-first branch (1) and the mix branch (0), before their Initialize');
+// Unconditionally: each report is the first statement of its branch (comments are already stripped here).
+const supportedHead = '->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, pwfx, &pClosestMatch) == S_FALSE && pClosestMatch != NULL)';
+const elseAt = playbackBody.lastIndexOf('else', formatCalls[1].index);
+if (!/^\s*\{\s*$/.test(playbackBody.slice(supportedAt + supportedHead.length, formatCalls[0].index)) ||
+    elseAt < 0 || !/^else\s*\{\s*$/.test(playbackBody.slice(elseAt, formatCalls[1].index)))
+  throw new Error('Playback format report must be the first statement of its branch');
 const releases = [...setup.matchAll(/\bCoTaskMemFree\(pClosestMatch\);/g)];
 requireHook(releases.length === 1 && /^\s*$/.test(setup.slice(releases[0].index + releases[0][0].length, hookStart)),
   'must directly follow the single CoTaskMemFree(pClosestMatch);');

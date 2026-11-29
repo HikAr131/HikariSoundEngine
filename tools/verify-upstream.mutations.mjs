@@ -56,6 +56,7 @@ const formatReport = flag => `hikariOnPlaybackFormats(pwfx, pClosestMatch, &cast
 for (const flag of [0, 1]) {
   mutate(setupPath, value => value.replace(formatReport(flag), ''));
   mutate(setupPath, value => value.replace(formatReport(flag), formatReport(1 - flag)));
+  mutate(setupPath, value => value.replace(formatReport(flag), `if (false) ${formatReport(flag)}`));
 }
 mutate(setupPath, value => value.replace(/\r?\n\t\thikariOnPlaybackFormats\(pwfx, pClosestMatch, &cast_handle->wfxPlayback, 1\);/, '')
   .replace('CoTaskMemFree(pClosestMatch);', `${formatReport(1)}\n\tCoTaskMemFree(pClosestMatch);`));

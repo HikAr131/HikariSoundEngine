@@ -148,6 +148,11 @@ void runLifecycleTests() {
     check(adoptChosenDefault(fixed, outputs, eConsole, synced));
     for (unsigned media : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)})
         check(std::abs(recordOf(fixed, media).at("volume").asNumber() - 0.15) < 0.00001 && recordOf(fixed, media).at("muted").asBool());
+    // With that saved level, a level that cannot be read now does not stop the device from being recorded.
+    auto unreadable = fallbackRoleRecords(speakers);
+    Endpoint unreadNow = headset; unreadNow.volumeKnown = false;
+    check(adoptChosenDefault(unreadable, outputs, eMultimedia, unreadNow) &&
+        std::abs(recordOf(unreadable, eConsole).at("volume").asNumber() - 0.15) < 0.00001);
     // What the guard restores from must still validate as two numeric media roles.
     for (const auto& record : restore) {
         const auto saved = Json::parse(record.stringify());

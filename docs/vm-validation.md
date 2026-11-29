@@ -86,7 +86,7 @@ VM 只有一個 HDA 喇叭，第二個輸出用上游倉庫 `Installer/Drivers/V
 | 切到 DFX 再切回 HDA → 關閉 | — | 回 HDA：PASS |
 | 切到 DFX → 強制結束引擎 | — | 守護進程交還到 DFX（`Guard restored after abnormal exit`）：PASS |
 | 固定輸出 HDA → 使用者選 DFX → 關閉 | — | 引擎把預設拿回聲卡、照舊輸出到 HDA；關閉回 DFX：PASS |
-| 另一程式以獨佔模式佔住輸出 | — | `Output failure OUTPUT_EXCLUSIVE_LOCKED 0x8889000A` 之後 `Output format mix-first mix windows ext-float/2/48000/32/32/0x00000003/8 closest none none cached ext/2/48000/32/0/0x00000000/8`，放開後 `Output failure cleared`：PASS |
+| 另一程式以獨佔模式佔住輸出 | — | `Output failure OUTPUT_EXCLUSIVE_LOCKED 0x8889000A` 之後 `Output format mix-first mix windows ext-float/2/48000/32/32/0x00000003/8/384000/22 closest none none cached ext/2/48000/32/0/0x00000000/8/384000/22`，放開後 `Output failure cleared`：PASS |
 | 迴路（播到聲卡、錄實體裝置），先 HDA、再切到 DFX | 兩段都過 | 兩段都過（Win11 3 輪、Win10 2 輪）：PASS |
 
 第一版只換被接受的那個角色，Win11 實測關閉後兩個角色都回到 HDA，才改成一起換。迴路檢查曾有兩次在 DFX 錄不到，原因是沿用了固定輸出情境留下的資料夾，引擎照存檔維持固定輸出；換乾淨資料夾後新舊引擎都過。通訊角色引擎不碰，全程留在 HDA。
