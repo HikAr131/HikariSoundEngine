@@ -20,6 +20,7 @@ bool hikariAllowDefaultSwitch(const wchar_t*) { return false; }
 void hikariOnDefaultDeviceChanged(int, int, const wchar_t*) {}
 bool hikariGetPreferredOutput(wchar_t*, int) { return false; }
 void hikariOnPlaybackInitializeResult(HRESULT) noexcept {}
+void hikariOnPlaybackFormats(const WAVEFORMATEX*, const WAVEFORMATEX*, const WAVEFORMATEX*, int) noexcept {}
 void hikariOnWorkerStuck(HANDLE) noexcept {}
 void hikariBeginEnumeration() noexcept {}
 void hikariOnEnumerationFailure(int, HRESULT) noexcept {}

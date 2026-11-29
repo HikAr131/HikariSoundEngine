@@ -11,6 +11,7 @@ void hikariOnDefaultDeviceChanged(int, int, const wchar_t*);
 bool hikariGetPreferredOutput(wchar_t* buffer, int capacity);
 bool hikariValidateAudioInitialization(const WAVEFORMATEX*, const WAVEFORMATEX*) noexcept;
 void hikariOnPlaybackInitializeResult(HRESULT hr) noexcept;
+void hikariOnPlaybackFormats(const WAVEFORMATEX* mix, const WAVEFORMATEX* closest, const WAVEFORMATEX* cached, int closestFirst) noexcept;
 void hikariOnWorkerStuck(HANDLE thread) noexcept;
 void hikariOnCapturePacket(int offset, int frames, unsigned long flags, unsigned long long position) noexcept;
 void hikariBeginEnumeration() noexcept;

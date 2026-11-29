@@ -69,6 +69,12 @@ modify('audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp', text => {
         `\t\t? ${client}->Initialize(${args}) : AUDCLNT_E_UNSUPPORTED_FORMAT;`;
     });
   if (calls !== 4) throw new Error(`Expected four WASAPI Initialize sites, found ${calls}`);
+  // 2026-11-29: each playback branch reports its formats first, so a failure log names the branch and formats.
+  for (const [comment, closestFirst] of [
+    ['// Format is known to be unsupported — skip trying pwfx and go straight to closest match.', 1],
+    ['// Format is supported (S_OK) or IsFormatSupported gave no match — try pwfx directly.', 0]])
+    text = replaceOne(text, comment,
+      `${comment}\n\t\thikariOnPlaybackFormats(pwfx, pClosestMatch, &cast_handle->wfxPlayback, ${closestFirst});`);
   const playbackRelease = 'CoTaskMemFree(pClosestMatch);';
   const releases = text.split(playbackRelease).length - 1;
   if (releases !== 1) throw new Error(`Expected one playback closest-match release, found ${releases}`);

@@ -82,6 +82,17 @@ const playbackGuards = [...setup.slice(playback.start, playback.end).matchAll(gu
 requireHook(playbackGuards.length === 3 && playbackGuards.every(match => match[2] === 'Playback') &&
   playback.start + playbackGuards[2].index + playbackGuards[2][0].length <= hookStart,
   'must follow the last guarded Playback Initialize');
+// Each playback branch reports its formats before its first Initialize, so the failure log can name the branch.
+const playbackBody = setup.slice(playback.start, playback.end);
+const formatReports = [...setup.matchAll(/\bhikariOnPlaybackFormats\b/g)];
+const formatCalls = [...playbackBody.matchAll(/\bhikariOnPlaybackFormats\(pwfx, pClosestMatch, &cast_handle->wfxPlayback, ([01])\);/g)];
+const supportedAt = playbackBody.indexOf('->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, pwfx, &pClosestMatch) == S_FALSE && pClosestMatch != NULL)');
+const mixFreedAt = playbackBody.indexOf('CoTaskMemFree(pwfx);', supportedAt);
+if (formatReports.length !== 2 || formatCalls.length !== 2 || formatCalls[0][1] !== '1' || formatCalls[1][1] !== '0' ||
+    supportedAt < 0 || !(supportedAt < formatCalls[0].index && formatCalls[0].index < mixFreedAt &&
+      mixFreedAt < playbackGuards[0].index && playbackGuards[0].index < formatCalls[1].index &&
+      formatCalls[1].index < playbackGuards[1].index) || playbackGuards[0][1] !== 'pClosestMatch' || playbackGuards[1][1] !== 'pwfx')
+  throw new Error('Playback format report must open the closest-first branch (1) and the mix branch (0), before their Initialize');
 const releases = [...setup.matchAll(/\bCoTaskMemFree\(pClosestMatch\);/g)];
 requireHook(releases.length === 1 && /^\s*$/.test(setup.slice(releases[0].index + releases[0][0].length, hookStart)),
   'must directly follow the single CoTaskMemFree(pClosestMatch);');

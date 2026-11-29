@@ -111,6 +111,48 @@ void runLifecycleTests() {
     const auto fromFallback = freshRecoverySnapshot(std::vector<EndpointFixture>{
         {L"virtual", true, true, true, 1.0f, false, true}, {L"speakers", false, false, false, 0.4f, true, true}}, L"speakers", fallback);
     check(fromFallback.roles.size() == 2 && fromFallback.roles[0].id == L"speakers" && fromFallback.roles[1].id == L"speakers");
+    // A device picked in Windows while the card held the default replaces both media records with its own level
+    // (Windows moves console and multimedia together, and only the first notification of the two gets through); the
+    // card itself, an unreadable level, the communications role and a repeat of the recorded device change nothing.
+    auto restore = fallbackRoleRecords(speakers);
+    const Json::Array noOutputs;
+    Endpoint headset; headset.id = L"headset"; headset.volume = 0.7f; headset.muted = false; headset.volumeKnown = true;
+    auto recordOf = [&](const Json::Array& records, unsigned role) { for (const auto& r : records) if (r.at("role").asNumber() == role) return r; return Json(); };
+    for (unsigned role : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)}) {
+        auto picked = fallbackRoleRecords(speakers);
+        check(adoptChosenDefault(picked, noOutputs, role, headset) && picked.size() == 2);
+        for (unsigned media : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)})
+            check(recordOf(picked, media).at("id").asString() == "headset" && std::abs(recordOf(picked, media).at("volume").asNumber() - 0.7) < 0.00001 &&
+                !recordOf(picked, media).at("muted").asBool());
+    }
+    check(adoptChosenDefault(restore, noOutputs, eConsole, headset) && !adoptChosenDefault(restore, noOutputs, eConsole, headset) && !adoptChosenDefault(restore, noOutputs, eMultimedia, headset));
+    Endpoint card = headset; card.id = L"card"; card.virtualDevice = true;
+    Endpoint unread = headset; unread.id = L"unread"; unread.volumeKnown = false;
+    Endpoint loud = headset; loud.id = L"loud"; loud.volume = 1.5f;
+    const auto before = Json(restore).stringify();
+    check(!adoptChosenDefault(restore, noOutputs, eConsole, card) && !adoptChosenDefault(restore, noOutputs, eConsole, unread) &&
+        !adoptChosenDefault(restore, noOutputs, eConsole, loud) && !adoptChosenDefault(restore, noOutputs, eCommunications, speakers));
+    check(Json(restore).stringify() == before);
+    // Picking the first device again goes back to it with its own level; a missing media record is added, never more than two.
+    check(adoptChosenDefault(restore, noOutputs, eMultimedia, speakers) && recordOf(restore, eConsole).at("id").asString() == "speakers" &&
+        recordOf(restore, eMultimedia).at("id").asString() == "speakers" &&
+        std::abs(recordOf(restore, eConsole).at("volume").asNumber() - 0.4) < 0.00001 && recordOf(restore, eConsole).at("muted").asBool());
+    Json::Array single{restore[0]};
+    check(adoptChosenDefault(single, noOutputs, eConsole, headset) && single.size() == 2 &&
+        recordOf(single, eConsole).at("id").asString() == "headset" && recordOf(single, eMultimedia).at("id").asString() == "headset");
+    // A device the engine already plays to carries the card's level by now; the level saved before the engine first
+    // played to it is the one recorded, not the level read now.
+    Json::Array outputs{Json::object({{"id", "headset"}, {"volume", 0.15}, {"muted", true}})};
+    auto fixed = fallbackRoleRecords(speakers);
+    Endpoint synced = headset; synced.volume = 0.8f; synced.muted = false;
+    check(adoptChosenDefault(fixed, outputs, eConsole, synced));
+    for (unsigned media : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)})
+        check(std::abs(recordOf(fixed, media).at("volume").asNumber() - 0.15) < 0.00001 && recordOf(fixed, media).at("muted").asBool());
+    // What the guard restores from must still validate as two numeric media roles.
+    for (const auto& record : restore) {
+        const auto saved = Json::parse(record.stringify());
+        check(saved.at("role").asNumber() == eConsole || saved.at("role").asNumber() == eMultimedia);
+    }
     check(chooseOutput({L"a", L"b"}, {L"gone", L"b"}, {}) == L"b");
     check(chooseOutput({L"a"}, {L"b", L"a"}, L"b").empty());
     check(chooseOutput({L"a", L"b"}, {L"b", L"a"}, L"a") == L"a");

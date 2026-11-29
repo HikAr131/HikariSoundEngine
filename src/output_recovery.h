@@ -3,6 +3,7 @@
 #pragma once
 #include "json.h"
 #include <windows.h>
+#include <mmsystem.h>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -19,7 +20,12 @@ std::string formatHresult(long hr);
 struct PlaybackInitializeReport {
     std::uint64_t sequence = 0;
     long hr = 0;
+    // "<path> mix <outcome> <format> closest <outcome> <format> cached <format>", fixed words only; empty when
+    // upstream never reached its format branch (for example when activating the playback client failed).
+    std::string detail;
 };
+// The 1U format check reports here; only checks of the playback setup that reported its formats are kept.
+void notePlaybackFormatCheck(const WAVEFORMATEX* cached, bool accepted) noexcept;
 // Sequence of the newest report from the upstream hook; record it as a baseline before upstream runs.
 std::uint64_t playbackInitializeSequence() noexcept;
 bool takePlaybackInitializeReport(std::uint64_t lastSeen, PlaybackInitializeReport& report) noexcept;
@@ -61,3 +67,4 @@ void runOutputRecoveryTests();
 }
 
 void hikariOnPlaybackInitializeResult(HRESULT hr) noexcept;
+void hikariOnPlaybackFormats(const WAVEFORMATEX* mix, const WAVEFORMATEX* closest, const WAVEFORMATEX* cached, int closestFirst) noexcept;

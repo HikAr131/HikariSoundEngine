@@ -116,6 +116,29 @@ now keeps such an object allocated and reports it to the host; the worker has be
 All upstream objects share one static device state, so the host starts no new audio object before the worker has
 ended, and starts again by itself then. It restores the default device on its own in between, as before.
 
+1.1.1 (2026-11-29) adds one host hook to `sndDevicesSetupDevices.cpp` (generated into `patches/01-headless-host.patch`):
+each branch of the final playback setup reports the fresh mix format, the closest match and the cached format first
+(`hikariOnPlaybackFormats`), and the 1U format check notes its verdict for that setup. When an `Output failure` is
+logged, a separate `Output format` line follows: which branch ran (mix-first, closest-first, closest-retry), whether the
+1U check (`host`) or Windows refused each format, and the three formats as fixed words and numbers. The cached copy is a
+plain `WAVEFORMATEX`, so only its base fields are read. Nothing is accepted or refused differently, and the
+`Output failure` line itself is unchanged.
+
+Host-side handling added in 1.1.1 changes no upstream code. Upstream hands the default back to the device it last
+played to (`sndDevicesRestoreDefaultDevice`: user-selected, most recent playback, most recent, prior, original default);
+its own call is still blocked by the host's default-switch gate, and the host hands back the recovery records instead,
+which also carry each device's own volume. Those records were taken once per ownership, so a device picked in Windows
+while the engine ran was not handed back: closing returned to the device from before the start. A real device picked
+for the console or multimedia role now replaces both media records (with its own level, read before the host opens a
+stream on it), and the saved state is written at once for the guard. Both, because Windows moves console and
+multimedia together and only the first of the two notifications passes the host's duplicate filter; restoring the
+two roles to different devices leaves both on whichever is written last (measured in the test VM). In follow mode
+this is upstream's most recent playback device. When the engine already plays to the picked device (a fixed output),
+upstream has carried the card's level onto it, so the level saved before the engine first played to it is recorded
+instead of the current one. A default can name a device that became active after the tick read its endpoint list;
+the duplicate filter has already taken that notification, so the list is read once more before the choice is dropped
+(this also lets follow mode move to a just-plugged device that Windows made the default).
+
 Host-side handling added in 1.1.0 changes no upstream code. While the game profile is on, the upstream DSP is not
 called at all. Measured with the five effects at zero it is not transparent: it delays by 36 frames and raises
 sustained loud material by about 0.5 dB (residual about -25 dB for sine and square waves from 0.6 of full scale;

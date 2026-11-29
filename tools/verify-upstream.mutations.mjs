@@ -52,6 +52,13 @@ mutate(setupPath, value => value.replace(hook, `${hook}\n\thr = S_OK;`));
 mutate(setupPath, value => moveHook(value, 'if (cast_handle->pAudioClientPlayback->IsFormatSupported('));
 mutate(setupPath, value => moveHook(value, '// Get the actual size of the allocated buffer in sample sets'));
 mutate(setupPath, value => moveHook(value, '// Get the size of the allocated buffer, this is in sample sets'));
+const formatReport = flag => `hikariOnPlaybackFormats(pwfx, pClosestMatch, &cast_handle->wfxPlayback, ${flag});`;
+for (const flag of [0, 1]) {
+  mutate(setupPath, value => value.replace(formatReport(flag), ''));
+  mutate(setupPath, value => value.replace(formatReport(flag), formatReport(1 - flag)));
+}
+mutate(setupPath, value => value.replace(/\r?\n\t\thikariOnPlaybackFormats\(pwfx, pClosestMatch, &cast_handle->wfxPlayback, 1\);/, '')
+  .replace('CoTaskMemFree(pClosestMatch);', `${formatReport(1)}\n\tCoTaskMemFree(pClosestMatch);`));
 const capturePath = path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesDoCapture.cpp');
 for (const file of [capturePath, path.join(root, 'build/upstream/audiopassthru/include/u_AudioPassthru.h'), path.join(root, 'build/upstream/audiopassthru/src/AudioPassthru/AudioPassthru.cpp')])
   mutate(file, value => value.replace('// Hikari modification 2026-11-24:', '// Removed modification notice:'));

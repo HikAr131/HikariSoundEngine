@@ -264,7 +264,7 @@ index 95cf0d0..2e5815b 100644
  			                   __uuidof(IPolicyConfigVista), (LPVOID *)&pPolicyConfig);
  		if (SUCCEEDED(hr))
 diff --git a/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp b/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp
-index 8546bdf..389dacf 100644
+index 8546bdf..0bb85f7 100644
 --- a/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp
 +++ b/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp
 @@ -1,3 +1,4 @@
@@ -318,7 +318,13 @@ index 8546bdf..389dacf 100644
  	cast_handle->wfxPlayback = *pwfx;
  	CoTaskMemFree(pwfx);
  
-@@ -471,14 +486,16 @@ int PT_DECLSPEC sndDevicesFinalSetupPlaybackDevice(PT_HANDLE *hp_sndDevices, int
+@@ -466,19 +481,23 @@ int PT_DECLSPEC sndDevicesFinalSetupPlaybackDevice(PT_HANDLE *hp_sndDevices, int
+ 	if (cast_handle->pAudioClientPlayback->IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, pwfx, &pClosestMatch) == S_FALSE && pClosestMatch != NULL)
+ 	{
+ 		// Format is known to be unsupported — skip trying pwfx and go straight to closest match.
++		hikariOnPlaybackFormats(pwfx, pClosestMatch, &cast_handle->wfxPlayback, 1);
+ 		CoTaskMemFree(pwfx);
+ 		pwfx = NULL;
  		SAFE_RELEASE(cast_handle->pAudioClientPlayback);
  		hr = cast_handle->pPlaybackDevice->Activate(cast_handle->IID_IAudioClient, CLSCTX_ALL, NULL, (void**)&cast_handle->pAudioClientPlayback);
  		if (SUCCEEDED(hr) && cast_handle->pAudioClientPlayback != NULL)
@@ -332,12 +338,13 @@ index 8546bdf..389dacf 100644
  	{
  		// Format is supported (S_OK) or IsFormatSupported gave no match — try pwfx directly.
 -		hr = cast_handle->pAudioClientPlayback->Initialize(AUDCLNT_SHAREMODE_SHARED, StreamFlags, cast_handle->hnsRequestedDurationPlayback, 0, pwfx, NULL);
++		hikariOnPlaybackFormats(pwfx, pClosestMatch, &cast_handle->wfxPlayback, 0);
 +		hr = hikariValidateAudioInitialization(pwfx, &cast_handle->wfxPlayback)
 +		? cast_handle->pAudioClientPlayback->Initialize(AUDCLNT_SHAREMODE_SHARED, StreamFlags, cast_handle->hnsRequestedDurationPlayback, 0, pwfx, NULL) : AUDCLNT_E_UNSUPPORTED_FORMAT;
  		CoTaskMemFree(pwfx);
  		pwfx = NULL;
  
-@@ -488,12 +505,14 @@ int PT_DECLSPEC sndDevicesFinalSetupPlaybackDevice(PT_HANDLE *hp_sndDevices, int
+@@ -488,12 +507,14 @@ int PT_DECLSPEC sndDevicesFinalSetupPlaybackDevice(PT_HANDLE *hp_sndDevices, int
  			SAFE_RELEASE(cast_handle->pAudioClientPlayback);
  			hr = cast_handle->pPlaybackDevice->Activate(cast_handle->IID_IAudioClient, CLSCTX_ALL, NULL, (void**)&cast_handle->pAudioClientPlayback);
  			if (SUCCEEDED(hr) && cast_handle->pAudioClientPlayback != NULL)

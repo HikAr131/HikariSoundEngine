@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Hikari
 #include "output_recovery.h"
+#include "audio_format.h"
 #include <audioclient.h>
 #include <cstdio>
 #include <iterator>
@@ -9,12 +10,65 @@
 namespace {
 std::mutex playbackReportMutex;
 hikari::PlaybackInitializeReport playbackReport;
+// One playback setup runs on one thread from its format report to its result report.
+struct PendingPlayback {
+    bool active = false, closestFirst = false, closestPresent = false;
+    const WAVEFORMATEX* cached = nullptr;
+    std::string mix, closest, cachedFormat;
+    unsigned checks = 0;
+    bool accepted[2] = {};
+};
+thread_local PendingPlayback pendingPlayback;
+// The last check of a setup ends with the reported result; an earlier one was followed by a retry, which upstream
+// makes only after AUDCLNT_E_UNSUPPORTED_FORMAT, so Windows refused it unless the 1U check already had.
+const char* checkOutcome(bool accepted, bool last, HRESULT hr) {
+    if (!accepted) return "host";
+    return last && SUCCEEDED(hr) ? "ok" : "windows";
+}
+std::string playbackDetail(const PendingPlayback& pending, HRESULT hr) {
+    std::string path = "closest-first", mix = "none", closest = "none";
+    if (pending.closestFirst) {
+        if (pending.checks >= 1) closest = checkOutcome(pending.accepted[0], true, hr);
+    } else {
+        // A mix format the 1U check refused is reported as unsupported, so upstream retried whenever it had a match.
+        const bool retried = pending.checks >= 2 || (pending.checks == 1 && !pending.accepted[0] && pending.closestPresent);
+        path = retried ? "closest-retry" : "mix-first";
+        if (pending.checks >= 1) mix = checkOutcome(pending.accepted[0], pending.checks == 1 && !retried, hr);
+        if (pending.checks >= 2) closest = checkOutcome(pending.accepted[1], true, hr);
+    }
+    return path + " mix " + mix + " " + pending.mix + " closest " + closest + " " + pending.closest + " cached " + pending.cachedFormat;
+}
+}
+
+void hikariOnPlaybackFormats(const WAVEFORMATEX* mix, const WAVEFORMATEX* closest, const WAVEFORMATEX* cached, int closestFirst) noexcept {
+    try {
+        auto& pending = pendingPlayback;
+        pending = PendingPlayback();
+        pending.closestFirst = closestFirst != 0; pending.closestPresent = closest != nullptr; pending.cached = cached;
+        pending.mix = hikari::describeAudioFormat(mix); pending.closest = hikari::describeAudioFormat(closest);
+        // Upstream caches a plain WAVEFORMATEX copy, so only its base fields exist.
+        pending.cachedFormat = hikari::describeAudioFormat(cached, false);
+        pending.active = true;
+    } catch (...) { pendingPlayback.active = false; }
+}
+
+namespace hikari {
+void notePlaybackFormatCheck(const WAVEFORMATEX* cached, bool accepted) noexcept {
+    auto& pending = pendingPlayback;
+    if (!pending.active || !cached || cached != pending.cached) return;
+    if (pending.checks < 2) pending.accepted[pending.checks] = accepted;
+    ++pending.checks;
+}
 }
 
 void hikariOnPlaybackInitializeResult(HRESULT hr) noexcept {
+    // The detail is only for the log; the result itself is reported whatever happens to it.
+    std::string detail;
+    try { if (pendingPlayback.active) detail = playbackDetail(pendingPlayback, hr); } catch (...) { detail.clear(); }
+    pendingPlayback.active = false;
     try {
         std::lock_guard<std::mutex> lock(playbackReportMutex);
-        playbackReport = {playbackReport.sequence + 1, hr};
+        playbackReport.sequence += 1; playbackReport.hr = hr; playbackReport.detail = std::move(detail);
     } catch (...) {}
 }
 

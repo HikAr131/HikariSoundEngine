@@ -103,6 +103,30 @@ Json::Array fallbackRoleRecords(const Endpoint& e) {
         records.push_back(Json::object({{"role", role}, {"id", utf8(e.id)}, {"volume", e.volume}, {"muted", e.muted}}));
     return records;
 }
+// Upstream hands back the device it last played to (sndDevicesRestoreDefaultDevice); here a stop hands the media
+// roles back to the real device last picked, because the recovery snapshot is taken once per ownership and would
+// otherwise hand back the device from before the start. Windows keeps console and multimedia together (setting one
+// moves the other, and only the first of the two notifications passes the duplicate filter), so both records move:
+// restoring them to different devices would leave both on whichever came last. The device's own level goes with it:
+// the one saved before the engine first played to it when there is one, since upstream then carries the card's level
+// onto it, otherwise the level read now.
+bool adoptChosenDefault(Json::Array& restore, const Json::Array& outputVolumes, unsigned role, const Endpoint& e) {
+    if (!chosenDefaultRecord(role, e.virtualDevice, e.volumeKnown, e.volume, e.muted)) return false;
+    double volume = e.volume;
+    bool muted = e.muted;
+    for (const auto& saved : outputVolumes)
+        if (saved.at("id").asString() == utf8(e.id)) { volume = saved.at("volume").asNumber(); muted = saved.at("muted").asBool(); break; }
+    bool changed = false;
+    for (unsigned media : {static_cast<unsigned>(eConsole), static_cast<unsigned>(eMultimedia)}) {
+        auto record = Json::object({{"role", media}, {"id", utf8(e.id)}, {"volume", volume}, {"muted", muted}});
+        auto saved = std::find_if(restore.begin(), restore.end(), [&](const Json& r) { return r.at("role").asNumber() == media; });
+        if (saved == restore.end()) { if (restore.size() < 2) { restore.push_back(std::move(record)); changed = true; } continue; }
+        if (saved->at("id").asString() == utf8(e.id)) continue;
+        *saved = std::move(record);
+        changed = true;
+    }
+    return changed;
+}
 std::unique_ptr<AudioPassthru> createAudioPassthru() {
     auto audio = std::make_unique<AudioPassthru>();
     // Only the official app's controller ever writes this flag. Left to whatever the heap held, a non-zero byte
@@ -402,6 +426,7 @@ public:
             }
             std::deque<DefaultEvent> events;
             { std::lock_guard<std::mutex> lock(defaultEventsMutex); events.swap(defaultEvents); }
+            bool restoreChanged = false, relisted = false;
             for (const auto& event : events) {
                 bool external = false;
                 { std::lock_guard<std::mutex> lock(defaultEventsMutex);
@@ -409,8 +434,17 @@ public:
                 if (!external) continue;
                 const auto& id = event.id;
                 auto e = findEndpoint(id);
+                // A default can name a device that became active after this tick read its list; the duplicate filter
+                // has already taken the event, so read the list once more instead of losing the choice.
+                if (!e && !relisted) {
+                    relisted = true;
+                    try { endpoints_ = enumerateEndpoints(); } catch (...) {}
+                    e = findEndpoint(id);
+                }
                 if (!e || e->virtualDevice) continue;
                 lastDefaultName_ = e->name;
+                // Before the conflict check, so yielding to a program that keeps choosing a device hands that device back.
+                if (adoptChosenDefault(event.role, *e)) restoreChanged = true;
                 if (conflict_.observe(GetTickCount64())) {
                     state_ = "yielded"; stopAudio(); restoreOwnedState(); storage_.log("Default-device conflict; yielded"); persist(false); return;
                 }
@@ -420,6 +454,8 @@ public:
             const auto selected = findEndpoint(outputId_);
             const bool formatChanged = selected && (!selected->formatSupported || selected->channels != outputChannels_ || selected->sampleRate != outputRate_);
             if (before != outputId_ || captureChanged || formatChanged || !audio_) { stopAudio(); startAudio(); ++reinitCount_; lastReinitReason_ = "device-change"; persist(false); }
+            // The guard restores from the saved state after an abnormal exit, so it gets the new target at once.
+            else if (restoreChanged) persist(false);
         }
         if (waitingForWorker_ && !audioWorkerStuck()) { startAudio(); ++reinitCount_; lastReinitReason_ = "worker-ended"; persist(false); }
         if (audio_) {
@@ -454,6 +490,10 @@ private:
     void remember(const std::wstring& id) {
         preferred_.erase(std::remove(preferred_.begin(), preferred_.end(), id), preferred_.end()); preferred_.insert(preferred_.begin(), id);
         if (preferred_.size() > 64) preferred_.resize(64);
+    }
+    // Without the default switch the engine never holds a role, so there is nothing to hand back.
+    bool adoptChosenDefault(unsigned role, const Endpoint& e) {
+        return !options_.noDefaultSwitch && hikari::adoptChosenDefault(restore_, outputVolumes_, role, e);
     }
     void selectOutput() {
         std::vector<std::wstring> active;
@@ -603,6 +643,8 @@ private:
                 const auto kind = classifyPlaybackInitialize(report.hr);
                 storage_.log(kind.failed ? "Output failure " + std::string(kind.code) + " " + formatHresult(report.hr)
                     : "Output failure cleared " + formatHresult(report.hr));
+                // A line of its own, so readers that know only the line above still find it unchanged.
+                if (kind.failed && !report.detail.empty()) storage_.log("Output format " + report.detail);
                 persist(false);
             }
         }

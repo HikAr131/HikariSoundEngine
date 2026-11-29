@@ -105,6 +105,10 @@ RecoverySnapshot freshRecoverySnapshot(const std::vector<EndpointType>& endpoint
     if (const auto* output = endpoint(outputId)) snapshot.outputs.push_back(record(0, *output));
     return snapshot;
 }
+// Only a real device whose own level was read can become a media role's recovery target (a record needs it).
+inline bool chosenDefaultRecord(unsigned role, bool virtualDevice, bool volumeKnown, float volume, bool /*muted*/) {
+    return (role == 0 || role == 1) && !virtualDevice && volumeKnown && std::isfinite(volume) && volume >= 0 && volume <= 1;
+}
 inline bool shouldGuardRestore(bool cleanForInstance, bool newerInstance, bool /*noDefaultSwitch*/) {
     return !cleanForInstance && !newerInstance;
 }
