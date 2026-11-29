@@ -89,6 +89,8 @@ VM 只有一個 HDA 喇叭，第二個輸出用上游倉庫 `Installer/Drivers/V
 | 另一程式以獨佔模式佔住輸出 | — | `Output failure OUTPUT_EXCLUSIVE_LOCKED 0x8889000A` 之後 `Output format mix-first mix windows ext-float/2/48000/32/32/0x00000003/8/384000/22 closest none none cached ext/2/48000/32/0/0x00000000/8/384000/22`，放開後 `Output failure cleared`：PASS |
 | 迴路（播到聲卡、錄實體裝置），先 HDA、再切到 DFX | 兩段都過 | 兩段都過（Win11 3 輪、Win10 2 輪）：PASS |
 
+發布後（簽章的 1.1.1 經元件清單上線）：兩台以正式簽名的 1U 3.0.6 從乾淨快照開啟（安裝程式裝上 1.0.5）→ 頁面「更新」→ 1.1.1 在跑、簽章 Valid → 在 Windows 改選 DFX、按頁面開關關閉 → 主控台與多媒體都回 DFX：PASS。釘值換成 1.1.1 的 1U 在 Win11 乾淨快照按「开启」直接下載 1.1.1、迴路三項過：PASS。
+
 第一版只換被接受的那個角色，Win11 實測關閉後兩個角色都回到 HDA，才改成一起換。迴路檢查曾有兩次在 DFX 錄不到，原因是沿用了固定輸出情境留下的資料夾，引擎照存檔維持固定輸出；換乾淨資料夾後新舊引擎都過。通訊角色引擎不碰，全程留在 HDA。
 
 ## A4 量測
