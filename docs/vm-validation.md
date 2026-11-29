@@ -76,6 +76,21 @@
 
 VM 證明不了、仍要內測的：真實遊戲裡的風聲、不同音效卡與耳機的聽感、反作弊。
 
+## 第五輪：關閉後交還到最近選的那台（1.1.1，2026-11-29，兩台測試 VM）
+
+VM 只有一個 HDA 喇叭，第二個輸出用上游倉庫 `Installer/Drivers/Version11` 的 DFX 11 驅動造：引擎認虛擬聲卡靠硬體 ID 加服務名 `fxvad`，這張卡因此算實體裝置。git 裡的 INF 是 LF、簽章鏈 Win11 已不認，所以換回 CRLF、在 VM 裡用自簽憑證重新封目錄檔（驅動本體仍用它原本的核心簽章）才裝得上。1U 是 master 的無簽名測試包、開一次音效讓 1U 裝好聲卡；引擎以 `run --data-dir <測試資料夾>` 手動啟動，切換預設用 `IPolicyConfig::SetDefaultEndpoint`（主控台加多媒體，和 Windows「設為預設裝置」一樣），乾淨停止用停止事件。兩台都要過才記 PASS。
+
+| 情境 | 1.1.0 | 1.1.1 |
+|---|---|---|
+| 開啟（HDA）→ 切到 DFX → 關閉 | 主控台、多媒體回 HDA（介面關閉，兩台重現） | 回 DFX：PASS |
+| 切到 DFX 再切回 HDA → 關閉 | — | 回 HDA：PASS |
+| 切到 DFX → 強制結束引擎 | — | 守護進程交還到 DFX（`Guard restored after abnormal exit`）：PASS |
+| 固定輸出 HDA → 使用者選 DFX → 關閉 | — | 引擎把預設拿回聲卡、照舊輸出到 HDA；關閉回 DFX：PASS |
+| 另一程式以獨佔模式佔住輸出 | — | `Output failure OUTPUT_EXCLUSIVE_LOCKED 0x8889000A` 之後 `Output format mix-first mix windows ext-float/2/48000/32/32/0x00000003/8 closest none none cached ext/2/48000/32/0/0x00000000/8`，放開後 `Output failure cleared`：PASS |
+| 迴路（播到聲卡、錄實體裝置），先 HDA、再切到 DFX | 兩段都過 | 兩段都過（Win11 3 輪、Win10 2 輪）：PASS |
+
+第一版只換被接受的那個角色，Win11 實測關閉後兩個角色都回到 HDA，才改成一起換。迴路檢查曾有兩次在 DFX 錄不到，原因是沿用了固定輸出情境留下的資料夾，引擎照存檔維持固定輸出；換乾淨資料夾後新舊引擎都過。通訊角色引擎不碰，全程留在 HDA。
+
 ## A4 量測
 
 三個緩衝值各測 20、40、80 ms；緩衝值不是實際端到端延遲。以同一個脈衝或同一段可對位訊號比較輸入與輸出，記錄擷取方式、取樣率、聲道、實體裝置、Windows 版本及原始量測檔。不要向開發機的實體装置播放測試音。
