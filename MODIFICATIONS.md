@@ -116,6 +116,11 @@ now keeps such an object allocated and reports it to the host; the worker has be
 All upstream objects share one static device state, so the host starts no new audio object before the worker has
 ended, and starts again by itself then. It restores the default device on its own in between, as before.
 
+1.1.2 (2026-12-07) adds host diagnostics for slow startup steps (including preflight),
+total startup time, a timed-out request and the activity on the main thread, and a
+persistent starting state. The protocol stays at version 2. The upstream sources,
+patches, audio processing and driver files are unchanged from 1.1.1.
+
 1.1.1 (2026-11-29) adds one host hook to `sndDevicesSetupDevices.cpp` (generated into `patches/01-headless-host.patch`):
 each branch of the final playback setup reports the fresh mix format, the closest match and the cached format first
 (`hikariOnPlaybackFormats`), and the 1U format check notes its verdict for that setup. When an `Output failure` is
