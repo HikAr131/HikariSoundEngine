@@ -4,6 +4,7 @@
 #include "hikari_upstream_hooks.h"
 #include "output_recovery.h"
 #include "runtime_diagnostics.h"
+#include <algorithm>
 #include <future>
 #include <regex>
 #include <system_error>
@@ -54,6 +55,32 @@ void runSlowStartupTests() {
     }
     capped.complete();
     check(rows.size() == 12, "Slow startup exceeded the per-run limit");
+
+    rows.clear();
+    const auto quickStart = nowMs;
+    nowMs += 1999;
+    StartupDiagnostics quickPreflight(write, fakeClock);
+    quickPreflight.preflight(quickStart);
+    check(rows.empty(), "Preflight emitted below 2000 ms");
+    const auto slowStart = nowMs;
+    nowMs += 2500;
+    StartupDiagnostics slowPreflight(write, fakeClock);
+    slowPreflight.preflight(slowStart);
+    check(rows == std::vector<std::string>{"Startup slow preflight 2500ms"} && std::regex_match(rows.front(), slowPattern),
+        "Preflight time before the log existed was not reported");
+    nowMs += 1000;
+    slowPreflight.step(StartupStep::outputRefresh);
+    check(rows.size() == 1, "Preflight time was counted again in the first step");
+
+    rows.clear();
+    StartupDiagnostics failing(write, fakeClock);
+    failing.step(StartupStep::guardianWait);
+    nowMs += 2500;
+    try { throw StartupNativeError("Guard handshake failed", 5); } catch (...) { failing.report(); }
+    try { throw StartupNativeError("Guard handshake failed", 5); } catch (...) { failing.report(); }
+    check(!rows.empty() && rows.front() == "Startup slow guardianWait 2500ms" &&
+        std::count(rows.begin(), rows.end(), std::string("Startup slow guardianWait 2500ms")) == 1,
+        "A slow step that then failed was not reported once");
 
     rows.clear();
     const auto started = nowMs;

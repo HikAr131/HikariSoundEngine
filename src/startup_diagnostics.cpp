@@ -91,6 +91,15 @@ void StartupDiagnostics::step(StartupStep value) noexcept {
     step_ = value;
     stepStartedMs_ = clock_();
 }
+void StartupDiagnostics::preflight(std::uint64_t runStartedMs) noexcept {
+    const auto now = clock_();
+    const auto elapsed = now >= runStartedMs ? now - runStartedMs : 0;
+    if (elapsed >= 2000 && slowCount_ < 12) {
+        ++slowCount_;
+        writeDiagnosticDuration(write_, {"Startup slow preflight "}, elapsed);
+    }
+    stepStartedMs_ = now;
+}
 void StartupDiagnostics::initialized(std::uint64_t runStartedMs) noexcept {
     const auto elapsed = clock_() - runStartedMs;
     if (elapsed >= 3000) writeDiagnosticDuration(write_, {"Startup took "}, elapsed);

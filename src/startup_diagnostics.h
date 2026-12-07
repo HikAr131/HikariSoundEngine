@@ -41,13 +41,15 @@ public:
     explicit StartupDiagnostics(DiagnosticWriter write, DiagnosticClock clock = diagnosticNowMs)
         : write_(std::move(write)), clock_(clock), stepStartedMs_(clock_()) {}
     void step(StartupStep value) noexcept;
+    // The endpoint check and the FxSound check run before anything may be written; their time is logged once the log exists.
+    void preflight(std::uint64_t runStartedMs) noexcept;
     void initialized(std::uint64_t runStartedMs) noexcept;
     void complete() noexcept;
     void beginEnumeration() noexcept { enumerationFailed_ = false; }
     void enumerationFailure(StartupStep step, std::uint32_t code) noexcept {
         enumerationStep_ = step; enumerationCode_ = code; enumerationFailed_ = true;
     }
-    void report() noexcept { if (!complete_) reportCurrentException(); }
+    void report() noexcept { if (!complete_) { finishStep(); reportCurrentException(); } }
     template <class Operation> decltype(auto) run(Operation&& operation) {
         try { return std::forward<Operation>(operation)(); }
         catch (...) { report(); throw; }

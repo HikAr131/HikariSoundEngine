@@ -724,6 +724,7 @@ int runEngine(const RunOptions& options) {
     StartupDiagnostics diagnostics([&](const std::string& line) { startupLog.log(line); });
     RuntimeDiagnostics runtimeDiagnostics([&](const std::string& line) { startupLog.tryLog(line); }, runStartedMs);
     StartupEnumerationScope enumerationScope(diagnostics);
+    diagnostics.preflight(runStartedMs);
     try {
     PrivateSecurity security;
     Handle owner(CreateMutexW(security.get(), FALSE, runMutexName));
