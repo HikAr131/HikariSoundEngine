@@ -45,19 +45,28 @@ void Storage::writeState(const Json& state) {
 void Storage::log(const std::string& message) noexcept {
     try {
         std::lock_guard<std::mutex> lock(logMutex_);
-        auto directory = root_ / "logs";
-        std::filesystem::create_directories(directory);
-        auto path = directory / "engine.log";
-        if (std::filesystem::exists(path) && std::filesystem::file_size(path) >= 256 * 1024) {
-            auto first = directory / "engine.log.1", second = directory / "engine.log.2";
-            if (std::filesystem::exists(second)) std::filesystem::remove(second);
-            if (std::filesystem::exists(first)) std::filesystem::rename(first, second);
-            std::filesystem::rename(path, first);
-        }
-        std::ofstream output(path, std::ios::binary | std::ios::app);
-        std::string safe = message.substr(0, 512);
-        for (auto& c : safe) if (static_cast<unsigned char>(c) < 32) c = '?';
-        output << unixMillis() << " " << safe << '\n';
+        appendLog(message);
     } catch (...) {}
+}
+void Storage::tryLog(const std::string& message) noexcept {
+    try {
+        std::unique_lock<std::mutex> lock(logMutex_, std::try_to_lock);
+        if (lock.owns_lock()) appendLog(message);
+    } catch (...) {}
+}
+void Storage::appendLog(const std::string& message) {
+    auto directory = root_ / "logs";
+    std::filesystem::create_directories(directory);
+    auto path = directory / "engine.log";
+    if (std::filesystem::exists(path) && std::filesystem::file_size(path) >= 256 * 1024) {
+        auto first = directory / "engine.log.1", second = directory / "engine.log.2";
+        if (std::filesystem::exists(second)) std::filesystem::remove(second);
+        if (std::filesystem::exists(first)) std::filesystem::rename(first, second);
+        std::filesystem::rename(path, first);
+    }
+    std::ofstream output(path, std::ios::binary | std::ios::app);
+    std::string safe = message.substr(0, 512);
+    for (auto& c : safe) if (static_cast<unsigned char>(c) < 32) c = '?';
+    output << unixMillis() << " " << safe << '\n';
 }
 }

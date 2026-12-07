@@ -13,8 +13,10 @@ public:
     Json read(const std::string& name, bool missingAllowed = true) const;
     void writeState(const Json& state);
     void log(const std::string& message) noexcept;
+    void tryLog(const std::string& message) noexcept;
     const std::filesystem::path& root() const { return root_; }
 private:
+    void appendLog(const std::string& message);
     std::filesystem::path root_;
     std::mutex logMutex_;
 };

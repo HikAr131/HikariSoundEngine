@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <fstream>
+#include <regex>
 #include <windows.h>
 
 namespace hikari {
@@ -43,6 +44,17 @@ void runStorageTests() {
         }
         state["cleanExit"] = true; storage.writeState(state); check(storage.read("state.json").at("cleanExit").asBool());
         check(!std::filesystem::exists(root / "state.json.tmp"));
+        storage.tryLog("Request timed out status main=initialize 4000ms");
+        {
+            std::ifstream log(root / "logs" / "engine.log", std::ios::binary);
+            std::string line;
+            check(std::getline(log, line) && std::regex_match(line,
+                std::regex(R"(^[0-9]+ Request timed out status main=initialize 4000ms$)")));
+        }
+        Storage blocked(root / "state.json");
+        blocked.tryLog("Request timed out status main=initialize 4000ms");
+        blocked.log("Startup slow guardianWait 2000ms");
+        check(storage.read("state.json").stringify() == state.stringify());
         std::ofstream(root / "state.json", std::ios::binary) << "invalid";
         rejected = false; try { storage.read("state.json"); } catch (...) { rejected = true; } check(rejected);
         std::filesystem::remove_all(root);

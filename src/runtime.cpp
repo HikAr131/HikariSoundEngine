@@ -15,6 +15,7 @@
 #include "delta_status.h"
 #include "version.h"
 #include "startup_diagnostics.h"
+#include "runtime_diagnostics.h"
 #include "AudioPassthru.h"
 #include <windows.h>
 #include <wtsapi32.h>
@@ -232,7 +233,9 @@ static bool restoreRecorded(const Json& state) {
 }
 class Engine {
 public:
-    explicit Engine(const RunOptions& options, std::vector<Endpoint> endpoints, StartupDiagnostics& diagnostics) : options_(options), storage_(options.dataDir), endpoints_(std::move(endpoints)) {
+    Engine(const RunOptions& options, std::vector<Endpoint> endpoints, Storage& storage,
+           StartupDiagnostics& diagnostics, RuntimeDiagnostics& runtimeDiagnostics)
+        : options_(options), storage_(storage), runtimeDiagnostics_(runtimeDiagnostics), endpoints_(std::move(endpoints)) {
         diagnostics.step(StartupStep::savedState);
         instance_ = std::to_string(GetCurrentProcessId()) + "-" + processCreation(GetCurrentProcess());
         paused_ = GetSystemMetrics(SM_REMOTESESSION) != 0;
@@ -393,8 +396,11 @@ public:
         if (e) { output = endpointJson(*e); output["mode"] = mode_; }
         const bool virtualDefault = !virtualId_.empty() && defaultEndpoint(eConsole) == virtualId_;
         // Ready does not depend on audio playing: silent loopback delivers no frames at all.
-        const bool ready = audio_ && outputReady(outputInitialized_, !audio_->isPlaybackDeviceAvailable(), virtualDefault, options_.noDefaultSwitch);
+        const bool upstreamParked = audio_ && !audio_->isPlaybackDeviceAvailable();
+        const bool ready = audio_ && outputReady(outputInitialized_, upstreamParked, virtualDefault, options_.noDefaultSwitch);
         const auto current = visibleEngineState(state_, audio_ != nullptr, paused_, outputRecovery_.active(), parameters_.bypass, processing_, ready);
+        runtimeDiagnostics_.observeStarting(startingReason(current == "starting", audio_ != nullptr, outputInitialized_,
+            upstreamParked, virtualDefault, options_.noDefaultSwitch));
         return Json::object({{"ok", true}, {"running", true}, {"state", current}, {"output", output},
             {"virtual", Json::object({{"present", !virtualId_.empty()}, {"isDefault", virtualDefault}})},
             {"bufferMs", bufferMs_}, {"stats", Json::object({{"underruns", Json()}, {"underrunMeasurementAvailable", false}, {"reinitCount", reinitCount_}, {"uptimeSec", (GetTickCount64() - started_) / 1000}, {"lastReinitReason", lastReinitReason_},
@@ -621,6 +627,7 @@ private:
         audio_ = std::move(audio); dsp_ = std::move(dsp);
         outputChannels_ = output->channels; outputRate_ = output->sampleRate;
         state_ = "starting"; lastError_ = Json(); processing_ = false;
+        runtimeDiagnostics_.beginStarting();
         } catch (...) { operationFailed(); throw; }
     }
     void stopAudio() {
@@ -660,7 +667,7 @@ private:
         outputError_ = Json();
     }
     Json devices() const { Json::Array list; for (const auto& e : enumerateEndpoints()) list.push_back(endpointJson(e)); return Json::object({{"ok", true}, {"devices", list}}); }
-    RunOptions options_; Storage storage_; Parameters parameters_;
+    RunOptions options_; Storage& storage_; RuntimeDiagnostics& runtimeDiagnostics_; Parameters parameters_;
     std::vector<Endpoint> endpoints_; std::vector<std::wstring> preferred_; Json::Array restore_, outputVolumes_;
     std::wstring virtualId_, outputId_, fixedId_; std::string mode_ = "follow", state_ = "starting", instance_, lastDefaultName_, lastReinitReason_ = "startup";
     int bufferMs_ = 40; unsigned reinitCount_ = 0, outputChannels_ = 0, outputRate_ = 0;
@@ -697,7 +704,12 @@ static LRESULT CALLBACK windowProcedure(HWND window, UINT message, WPARAM w, LPA
     } } catch (...) { if (context) *context->stop = true; return 0; }
     return DefWindowProcW(window, message, w, l);
 }
+static std::string_view commandForDiagnostics(const Json& request) noexcept {
+    const auto* cmd = request.get("cmd");
+    return cmd && cmd->isString() ? std::string_view(cmd->asString()) : std::string_view();
+}
 int runEngine(const RunOptions& options) {
+    const auto runStartedMs = diagnosticNowMs();
     auto endpoints = enumerateEndpoints();
     auto virtualCount = std::count_if(endpoints.begin(), endpoints.end(), [](const Endpoint& e) { return e.virtualDevice; });
     // No constructor, file, registry, process, event or device mutation is allowed before this check.
@@ -710,6 +722,7 @@ int runEngine(const RunOptions& options) {
     if (officialFxSoundRunning()) { auto e = error("OFFICIAL_FXSOUND_RUNNING", "Official FxSound is running"); e["state"] = "conflict-official-fxsound"; outputLine(e); return 2; }
     Storage startupLog(options.dataDir);
     StartupDiagnostics diagnostics([&](const std::string& line) { startupLog.log(line); });
+    RuntimeDiagnostics runtimeDiagnostics([&](const std::string& line) { startupLog.tryLog(line); }, runStartedMs);
     StartupEnumerationScope enumerationScope(diagnostics);
     try {
     PrivateSecurity security;
@@ -729,7 +742,7 @@ int runEngine(const RunOptions& options) {
     diagnostics.step(StartupStep::stopEvent);
     Handle event(CreateEventW(security.get(), TRUE, FALSE, stopEventName));
     if (!event.get()) throw StartupNativeError("Stop event failed", GetLastError()); ResetEvent(event.get());
-    Engine engine(options, std::move(endpoints), diagnostics);
+    Engine engine(options, std::move(endpoints), startupLog, diagnostics, runtimeDiagnostics);
     std::mutex queueMutex; std::deque<std::shared_ptr<Pending>> queue;
     std::atomic<bool> stop{false};
     diagnostics.step(StartupStep::pipe);
@@ -737,7 +750,11 @@ int runEngine(const RunOptions& options) {
         auto pending = std::make_shared<Pending>(); pending->request = request;
         auto result = pending->result.get_future();
         { std::lock_guard<std::mutex> lock(queueMutex); if (queue.size() >= 32 || stop) return Engine::withId(error("INTERNAL", "Engine is busy"), request); queue.push_back(pending); }
-        if (result.wait_for(std::chrono::seconds(4)) != std::future_status::ready) { pending->cancelled = true; return Engine::withId(error("INTERNAL", "Engine request timed out"), request); }
+        if (result.wait_for(std::chrono::seconds(4)) != std::future_status::ready) {
+            pending->cancelled = true;
+            runtimeDiagnostics.requestTimedOut(commandForDiagnostics(request));
+            return Engine::withId(error("INTERNAL", "Engine request timed out"), request);
+        }
         return result.get();
     });
     auto rejectQueued = [&] {
@@ -749,10 +766,11 @@ int runEngine(const RunOptions& options) {
     struct QueueCloser {
         std::function<void()> close;
         ~QueueCloser() { try { close(); } catch (...) {} }
-    } queueCloser{[&] { stop = true; rejectQueued(); }};
+    } queueCloser{[&] { runtimeDiagnostics.enter(MainActivity::shutdown); stop = true; rejectQueued(); }};
     // Pipe-name reservation must succeed before taking over a default endpoint.
     pipe.start();
     engine.initialize(diagnostics);
+    diagnostics.initialized(runStartedMs);
     diagnostics.step(StartupStep::sessionClass);
     WNDCLASSW cls{}; cls.lpfnWndProc = windowProcedure; cls.hInstance = GetModuleHandleW(nullptr); cls.lpszClassName = L"HikariSoundEngine.Session";
     if (!RegisterClassW(&cls)) throw StartupNativeError("Session window registration failed", GetLastError());
@@ -767,21 +785,34 @@ int runEngine(const RunOptions& options) {
     DeltaEventGate deltaEvents;
     try {
         while (!stop && !engine.quitting() && WaitForSingleObject(event.get(), 0) != WAIT_OBJECT_0) {
+            runtimeDiagnostics.enter(MainActivity::messages);
             MSG message;
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
+            runtimeDiagnostics.enter(MainActivity::queue);
             if (!canDrainCommandQueue(stop.load(), engine.quitting(), WaitForSingleObject(event.get(), 0) == WAIT_OBJECT_0)) break;
             std::deque<std::shared_ptr<Pending>> requests;
             { std::lock_guard<std::mutex> lock(queueMutex); requests.swap(queue); }
-            for (auto& request : requests) if (!request->cancelled) request->result.set_value(engine.dispatch(request->request));
+            for (auto& request : requests) if (!request->cancelled) {
+                runtimeDiagnostics.enterDispatch(commandForDiagnostics(request->request));
+                request->result.set_value(engine.dispatch(request->request));
+            }
+            runtimeDiagnostics.enter(MainActivity::tick);
             engine.tick();
+            runtimeDiagnostics.enter(MainActivity::status);
             auto status = engine.status(deltaEvents.filter(engine.deltaSnapshot(), GetTickCount64()));
             // Uptime is omitted from the event comparison to avoid pushing unchanged state every tick.
             auto comparable = status; comparable["stats"]["uptimeSec"] = 0;
-            if (comparable.stringify() != previous) { previous = comparable.stringify(); status["event"] = "state"; pipe.broadcast(status); }
+            if (comparable.stringify() != previous) {
+                previous = comparable.stringify(); status["event"] = "state";
+                runtimeDiagnostics.enter(MainActivity::broadcast);
+                pipe.broadcast(status);
+            }
+            runtimeDiagnostics.enter(MainActivity::wait);
             HANDLE waitEvent = event.get();
             MsgWaitForMultipleObjects(1, &waitEvent, FALSE, 100, QS_ALLINPUT);
         }
-    } catch (...) { stop = true; rejectQueued(); engine.shutdown(); pipe.stop(); WTSUnRegisterSessionNotification(window); DestroyWindow(window); throw; }
+    } catch (...) { runtimeDiagnostics.enter(MainActivity::shutdown); stop = true; rejectQueued(); engine.shutdown(); pipe.stop(); WTSUnRegisterSessionNotification(window); DestroyWindow(window); throw; }
+    runtimeDiagnostics.enter(MainActivity::shutdown);
     stop = true;
     rejectQueued();
     engine.shutdown();

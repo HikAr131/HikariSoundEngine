@@ -2,12 +2,196 @@
 // Copyright (C) 2026 Hikari
 #include "startup_diagnostics.h"
 #include "hikari_upstream_hooks.h"
+#include "output_recovery.h"
+#include "runtime_diagnostics.h"
+#include <future>
+#include <regex>
 #include <system_error>
 #include <vector>
 
 namespace hikari {
+namespace {
+std::uint64_t nowMs = 0;
+std::uint64_t fakeClock() noexcept { return nowMs; }
+void check(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+
+void runSlowStartupTests() {
+    std::vector<std::string> rows;
+    auto write = [&](const std::string& line) { rows.push_back(line); };
+    nowMs = 100;
+    StartupDiagnostics diagnostics(write, fakeClock);
+    nowMs += 1999;
+    diagnostics.step(StartupStep::audioInitialize);
+    check(rows.empty(), "Slow startup emitted below 2000 ms");
+    nowMs += 2000;
+    diagnostics.step(StartupStep::audioInitialize);
+    check(rows == std::vector<std::string>{"Startup slow audioInitialize 2000ms"}, "Slow startup missed the 2000 ms boundary");
+    nowMs += 2000;
+    diagnostics.step(StartupStep::sessionWindow);
+    nowMs += 10000000;
+    diagnostics.complete();
+    diagnostics.step(StartupStep::pipe);
+    nowMs += 2000;
+    diagnostics.complete();
+    check(rows.size() == 2 && rows.back() == "Startup slow sessionWindow 9999999ms", "Slow startup deduplication, completion or duration cap failed");
+
+    const std::regex slowPattern(R"(^Startup slow [a-z][A-Za-z]{1,31} [0-9]{1,7}ms$)");
+    for (int step = 0; step <= static_cast<int>(StartupStep::enumerationClassification); ++step) {
+        rows.clear();
+        StartupDiagnostics oneStep(write, fakeClock);
+        oneStep.step(static_cast<StartupStep>(step));
+        nowMs += 2000;
+        oneStep.complete();
+        check(rows.size() == 1 && std::regex_match(rows.front(), slowPattern), "A startup step name is missing or rejected by the whitelist");
+        if (step == static_cast<int>(StartupStep::enumerationList))
+            check(rows.front() == "Startup slow enumerationList 2000ms", "Enumeration step spelling changed");
+    }
+    rows.clear();
+    StartupDiagnostics capped(write, fakeClock);
+    for (int step = 0; step < 14; ++step) {
+        capped.step(static_cast<StartupStep>(step));
+        nowMs += 2000;
+    }
+    capped.complete();
+    check(rows.size() == 12, "Slow startup exceeded the per-run limit");
+
+    rows.clear();
+    const auto started = nowMs;
+    nowMs += 2999;
+    diagnostics.initialized(started);
+    check(rows.empty(), "Startup total emitted below 3000 ms");
+    ++nowMs;
+    diagnostics.initialized(started);
+    nowMs += 10000000;
+    diagnostics.initialized(started);
+    const std::regex totalPattern(R"(^Startup took [0-9]{1,7}ms$)");
+    check(rows == std::vector<std::string>{"Startup took 3000ms", "Startup took 9999999ms"} &&
+        std::regex_match(rows[0], totalPattern) && std::regex_match(rows[1], totalPattern), "Startup total threshold or formatting changed");
+}
+
+void runRequestTimeoutTests() {
+    std::vector<std::string> rows;
+    std::mutex rowsMutex;
+    auto write = [&](const std::string& line) { std::lock_guard<std::mutex> lock(rowsMutex); rows.push_back(line); };
+    nowMs = 0;
+    RuntimeDiagnostics diagnostics(write, nowMs, fakeClock);
+    nowMs = 4000;
+    std::vector<std::future<void>> clients;
+    for (int i = 0; i < 8; ++i)
+        clients.push_back(std::async(std::launch::async, [&] { diagnostics.requestTimedOut("status"); }));
+    for (auto& client : clients) client.get();
+    check(rows == std::vector<std::string>{"Request timed out status main=initialize 4000ms"}, "Concurrent timeouts exceeded the activity limit");
+    nowMs += 59999;
+    diagnostics.requestTimedOut("hello");
+    check(rows.size() == 1, "Timeout emitted inside the activity cooldown");
+    diagnostics.enterDispatch("set-output");
+    diagnostics.requestTimedOut("status");
+    check(rows.size() == 2 && rows.back() == "Request timed out status main=dispatch-set-output 0ms", "Dispatch activity or independent cooldown missing");
+    ++nowMs;
+    diagnostics.enter(MainActivity::initialize);
+    nowMs += 4000;
+    diagnostics.requestTimedOut("status");
+    check(rows.size() == 3 && rows.back() == "Request timed out status main=initialize 4000ms", "Timeout cooldown or activity restart failed");
+
+    rows.clear();
+    RuntimeDiagnostics capped(write, nowMs, fakeClock);
+    const std::regex pattern(R"(^Request timed out [a-z][a-z-]{0,23} main=[a-z][a-z0-9-]{0,31} [0-9]{1,7}ms$)");
+    for (int i = 0; i < static_cast<int>(MainActivity::count); ++i) {
+        capped.enter(static_cast<MainActivity>(i));
+        capped.requestTimedOut("a");
+    }
+    check(rows.size() == static_cast<std::size_t>(MainActivity::count), "An activity is missing a timeout line");
+    for (int i = 0; i < 22; ++i) {
+        nowMs += 60000;
+        capped.requestTimedOut("status");
+    }
+    check(rows.size() == 20, "Request timeout exceeded the per-run limit");
+    for (const auto& row : rows) check(std::regex_match(row, pattern), "Request timeout did not match the whitelist");
+
+    rows.clear();
+    RuntimeDiagnostics sanitizing(write, nowMs, fakeClock);
+    sanitizing.enterDispatch("unknown-command");
+    const std::string_view invalid[] = {"", "Status", "-status", "status2", "status\n", "foo/bar", "a\xc3\xa9",
+        std::string_view("a\0b", 3), "abcdefghijklmnopqrstuvwxy"};
+    for (auto cmd : invalid) {
+        nowMs += 60000;
+        sanitizing.requestTimedOut(cmd);
+        check(rows.back().find("Request timed out other main=dispatch-other ") == 0, "Unsafe timeout command or activity leaked");
+    }
+    check(rows.size() == std::size(invalid), "Exact 60 s timeout cooldown failed");
+    nowMs += 10000000;
+    sanitizing.requestTimedOut("abcdefghijklmnopqrstuv-w");
+    check(rows.back() == "Request timed out abcdefghijklmnopqrstuv-w main=dispatch-other 9999999ms" &&
+        std::regex_match(rows.back(), pattern), "Maximum-length command or timeout duration cap failed");
+}
+
+void runStillStartingTests() {
+    using Reason = StartingReason;
+    check(startingReason(true, true, false, true, false, false) == Reason::playbackReportPending, "Missing playback report was misclassified");
+    check(startingReason(true, true, true, true, false, false) == Reason::upstreamPlaybackUnavailable, "Unavailable upstream playback was misclassified");
+    check(startingReason(true, true, true, false, false, false) == Reason::virtualDefaultPending, "Pending default switch was misclassified");
+    check(startingReason(true, false, false, false, false, false) == Reason::none, "Unstarted audio emitted an output diagnostic");
+    for (bool noDefaultSwitch : {false, true}) {
+        bool virtualDefault = !noDefaultSwitch;
+        const auto ready = outputReady(true, false, virtualDefault, noDefaultSwitch);
+        const auto visible = visibleEngineState("starting", true, false, false, false, false, ready);
+        check(visible == "ready" && startingReason(visible == "starting", true, true, false, virtualDefault, noDefaultSwitch) == Reason::none,
+            "Ready without audio frames was diagnosed as starting");
+    }
+    for (int mode = 0; mode < 3; ++mode) {
+        const auto visible = visibleEngineState("starting", true, false, mode == 0, mode == 1, mode == 2, false);
+        check(startingReason(visible == "starting", true, false, true, false, false) == Reason::none,
+            "Output failure, bypass or processing was diagnosed as starting");
+    }
+
+    std::vector<std::string> rows;
+    nowMs = 100;
+    RuntimeDiagnostics diagnostics([&](const std::string& line) { rows.push_back(line); }, nowMs, fakeClock);
+    diagnostics.beginStarting();
+    nowMs += 4999;
+    diagnostics.observeStarting(Reason::playbackReportPending);
+    check(rows.empty(), "Still starting emitted below 5000 ms");
+    ++nowMs;
+    diagnostics.observeStarting(Reason::playbackReportPending);
+    diagnostics.observeStarting(Reason::playbackReportPending);
+    nowMs += 100;
+    diagnostics.observeStarting(Reason::upstreamPlaybackUnavailable);
+    check(rows == std::vector<std::string>{"Still starting playback-report-pending 5000ms", "Still starting upstream-playback-unavailable 5100ms"},
+        "Still starting threshold, repeated reason or reason change failed");
+    diagnostics.observeStarting(Reason::none);
+    diagnostics.beginStarting();
+    nowMs += 4999;
+    diagnostics.observeStarting(Reason::virtualDefaultPending);
+    check(rows.size() == 2, "Still starting timer did not reset when leaving starting");
+    nowMs += 10000000;
+    diagnostics.observeStarting(Reason::virtualDefaultPending);
+    check(rows.back() == "Still starting virtual-default-pending 9999999ms", "Still starting reason or duration cap failed");
+    for (int i = 0; i < 10; ++i) {
+        diagnostics.observeStarting(Reason::playbackReportPending);
+        diagnostics.observeStarting(Reason::virtualDefaultPending);
+    }
+    const std::regex pattern(R"(^Still starting [a-z][a-z0-9-]{0,31} [0-9]{1,7}ms$)");
+    check(rows.size() == 8, "Still starting exceeded the per-run limit");
+    for (const auto& row : rows) check(std::regex_match(row, pattern), "Still starting did not match the whitelist");
+}
+
+void runBrokenDiagnosticWriterTests() {
+    nowMs = 0;
+    int attempts = 0;
+    auto broken = [&](const std::string&) { ++attempts; throw std::runtime_error("write failed"); };
+    StartupDiagnostics startup(broken, fakeClock);
+    RuntimeDiagnostics runtime(broken, nowMs, fakeClock);
+    runtime.beginStarting();
+    nowMs = 5000;
+    startup.complete();
+    startup.initialized(0);
+    runtime.requestTimedOut("status");
+    runtime.observeStarting(StartingReason::playbackReportPending);
+    check(attempts == 4, "A logging failure skipped a diagnostic write path");
+}
+}
+
 void runStartupDiagnosticsTests() {
-    auto check = [](bool value, const char* message) { if (!value) throw std::runtime_error(message); };
     std::vector<std::string> rows;
     StartupDiagnostics diagnostics([&](const std::string& line) { rows.push_back(line); });
     bool rethrown = false;
@@ -63,5 +247,9 @@ void runStartupDiagnosticsTests() {
     try { diagnostics.run([] { throw std::runtime_error("runtime failure"); }); }
     catch (const std::runtime_error&) {}
     check(rows.empty(), "Runtime failure was classified as startup failure");
+    runSlowStartupTests();
+    runRequestTimeoutTests();
+    runStillStartingTests();
+    runBrokenDiagnosticWriterTests();
 }
 }

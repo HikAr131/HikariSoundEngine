@@ -3,11 +3,19 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace hikari {
+using DiagnosticClock = std::uint64_t (*)() noexcept;
+using DiagnosticWriter = std::function<void(const std::string&)>;
+std::uint64_t diagnosticNowMs() noexcept;
+void writeDiagnosticDuration(const DiagnosticWriter& write, std::initializer_list<std::string_view> parts,
+                             std::uint64_t elapsedMs) noexcept;
+
 enum class StartupStep {
     ownership, stopEvent, savedState, pipe, stateWrite,
     guardianEvent, guardianLaunch, guardianWait,
@@ -30,9 +38,11 @@ private:
 std::string startupFailureLine(StartupStep step, std::uint32_t nativeCode);
 class StartupDiagnostics {
 public:
-    explicit StartupDiagnostics(std::function<void(const std::string&)> write) : write_(std::move(write)) {}
-    void step(StartupStep value) noexcept { step_ = value; }
-    void complete() noexcept { complete_ = true; }
+    explicit StartupDiagnostics(DiagnosticWriter write, DiagnosticClock clock = diagnosticNowMs)
+        : write_(std::move(write)), clock_(clock), stepStartedMs_(clock_()) {}
+    void step(StartupStep value) noexcept;
+    void initialized(std::uint64_t runStartedMs) noexcept;
+    void complete() noexcept;
     void beginEnumeration() noexcept { enumerationFailed_ = false; }
     void enumerationFailure(StartupStep step, std::uint32_t code) noexcept {
         enumerationStep_ = step; enumerationCode_ = code; enumerationFailed_ = true;
@@ -43,8 +53,13 @@ public:
         catch (...) { report(); throw; }
     }
 private:
+    void finishStep() noexcept;
     void reportCurrentException() noexcept;
-    std::function<void(const std::string&)> write_;
+    DiagnosticWriter write_;
+    DiagnosticClock clock_;
+    std::uint64_t stepStartedMs_;
+    std::uint64_t slowSteps_ = 0;
+    unsigned slowCount_ = 0;
     StartupStep step_ = StartupStep::ownership;
     bool complete_ = false;
     StartupStep enumerationStep_ = StartupStep::enumerationCreate;
