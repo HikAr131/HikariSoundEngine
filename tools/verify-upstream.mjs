@@ -53,12 +53,15 @@ const getFormatGuard = setFormatBody.match(
   /pwfx\s*=\s*NULL\s*;\s*hr\s*=\s*pPolicyConfigVista->GetDeviceFormat\(\s*cast_handle->pwszID\[cast_handle->dfxDeviceNum\]\s*,\s*FALSE\s*,\s*&pwfx\s*\)\s*;\s*if\s*\(\s*FAILED\(\s*hr\s*\)\s*\|\|\s*pwfx\s*==\s*NULL\s*\)\s*\{\s*\*ip_resultFlag\s*=\s*SND_DEVICES_DEVICE_GET_FORMAT_FAILED\s*;\s*pPolicyConfigVista->Release\(\)\s*;\s*SND_DEVICES_SET_STATUS_AND_RETURN_OK\(\s*SND_DEVICES_DEVICE_GET_FORMAT_FAILED\s*\)\s*;\s*\}/);
 const formatSkipMatch = setFormatBody.match(
   /const\s+bool\s+hikariHasExtensibleMask\s*=\s*pwfx->Format\.wFormatTag\s*==\s*WAVE_FORMAT_EXTENSIBLE\s*&&\s*pwfx->Format\.cbSize\s*>=\s*\(\s*sizeof\(\s*WAVEFORMATEXTENSIBLE\s*\)\s*-\s*sizeof\(\s*WAVEFORMATEX\s*\)\s*\)\s*;\s*if\s*\(\s*hikariHasExtensibleMask\s*&&\s*pwfx->Format\.wBitsPerSample\s*>\s*0\s*&&\s*\(\s*pwfx->Format\.wBitsPerSample\s*%\s*8\s*\)\s*==\s*0\s*&&\s*pwfx->Format\.nSamplesPerSec\s*==\s*hikariTargetSamplesPerSec\s*&&\s*pwfx->Format\.nChannels\s*==\s*hikariTargetChannels\s*&&\s*pwfx->Format\.nBlockAlign\s*==\s*hikariTargetBlockAlign\s*&&\s*pwfx->Format\.nAvgBytesPerSec\s*==\s*hikariTargetAvgBytesPerSec\s*&&\s*pwfx->dwChannelMask\s*==\s*hikariTargetChannelMask\s*\)\s*\{\s*CoTaskMemFree\(\s*pwfx\s*\)\s*;\s*pPolicyConfigVista->Release\(\)\s*;\s*return\(\s*OKAY\s*\)\s*;\s*\}/);
-const maskGuardMatch = setFormatBody.match(/if\s*\(\s*hikariHasExtensibleMask\s*\)\s*pwfx->dwChannelMask\s*=\s*hikariTargetChannelMask\s*;/);
-if (setFormatAt < 0 || !getFormatGuard || !formatSkipMatch || !maskGuardMatch ||
+const assignBlockMatch = setFormatBody.match(
+  /pwfx->Format\.nSamplesPerSec\s*=\s*hikariTargetSamplesPerSec\s*;\s*pwfx->Format\.nChannels\s*=\s*hikariTargetChannels\s*;\s*pwfx->Format\.nBlockAlign\s*=\s*hikariTargetBlockAlign\s*;\s*pwfx->Format\.nAvgBytesPerSec\s*=\s*hikariTargetAvgBytesPerSec\s*;\s*if\s*\(\s*hikariHasExtensibleMask\s*\)\s*pwfx->dwChannelMask\s*=\s*hikariTargetChannelMask\s*;/);
+if (setFormatAt < 0 || !getFormatGuard || !formatSkipMatch || !assignBlockMatch ||
     getFormatGuard.index + getFormatGuard[0].length > formatSkipMatch.index ||
-    formatSkipMatch.index + formatSkipMatch[0].length > maskGuardMatch.index ||
-    maskGuardMatch.index + maskGuardMatch[0].length > setFormatAt)
-  throw new Error('Same-format skip or format bounds guard absent or misplaced in sndDevicesSetDfxDeviceSampleRateAndChannels');
+    formatSkipMatch.index + formatSkipMatch[0].length > assignBlockMatch.index ||
+    !/^\s*$/.test(setFormatBody.slice(formatSkipMatch.index + formatSkipMatch[0].length, assignBlockMatch.index)) ||
+    assignBlockMatch.index + assignBlockMatch[0].length > setFormatAt ||
+    !/^\s*hr\s*=\s*$/.test(setFormatBody.slice(assignBlockMatch.index + assignBlockMatch[0].length, setFormatAt)))
+  throw new Error('Same-format skip or format assignment block absent or misplaced in sndDevicesSetDfxDeviceSampleRateAndChannels');
 const enumeration = stripComments(fs.readFileSync(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevices_GetAll.cpp'), 'utf8'));
 const monitoring = stripComments(fs.readFileSync(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesReInit.cpp'), 'utf8'));
 for (const source of [enumeration, monitoring]) {

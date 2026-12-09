@@ -392,7 +392,7 @@ void runUpstreamDeviceSetTests() {
     }
 
     // 7. Differing in any single target field calls SetDeviceFormat with corrected fields.
-    // 7a. Sample rate differs (44100 -> 48000)
+    // 7a. Sample rate differs (44100 -> 48000, realistic + sample-rate-only isolation)
     {
         FixtureState fixture;
         fixture.currentFormat = makeExtensibleFormat(44100, 2, 24, 6, 44100 * 6, 3);
@@ -402,7 +402,15 @@ void runUpstreamDeviceSetTests() {
         require(fixture.lastSetFormat.Format.nSamplesPerSec == 48000 && fixture.lastSetFormat.Format.nAvgBytesPerSec == 288000,
             "Sample rate change wrote unexpected format fields");
     }
-    // 7b. Channel count differs (2 -> 6)
+    {
+        FixtureState fixture;
+        fixture.currentFormat = makeExtensibleFormat(44100, 2, 24, 6, 288000, 3);
+        const int resultFlag = callSetFormat(fixture, SND_DEVICES_DFX_SAMP_FREQ_48, 2);
+        require(resultFlag == SND_DEVICES_DEVICE_OPERATION_COMPLETED && fixture.setFormatCalls == 1 &&
+            fixture.lastSetFormat.Format.nSamplesPerSec == 48000,
+            "Isolated sample rate mismatch did not call SetDeviceFormat");
+    }
+    // 7b. Channel count differs (2 -> 6, realistic + channel-count-only isolation)
     {
         FixtureState fixture;
         fixture.currentFormat = makeExtensibleFormat(48000, 2, 24, 6, 288000, 3);
@@ -412,6 +420,14 @@ void runUpstreamDeviceSetTests() {
         require(fixture.lastSetFormat.Format.nChannels == 6 && fixture.lastSetFormat.Format.nBlockAlign == 18 &&
             fixture.lastSetFormat.Format.nAvgBytesPerSec == 864000 && fixture.lastSetFormat.dwChannelMask == 1551,
             "Channel count change wrote unexpected format fields");
+    }
+    {
+        FixtureState fixture;
+        fixture.currentFormat = makeExtensibleFormat(48000, 4, 24, 18, 864000, 1551);
+        const int resultFlag = callSetFormat(fixture, SND_DEVICES_DFX_SAMP_FREQ_48, 6);
+        require(resultFlag == SND_DEVICES_DEVICE_OPERATION_COMPLETED && fixture.setFormatCalls == 1 &&
+            fixture.lastSetFormat.Format.nChannels == 6,
+            "Isolated channel count mismatch did not call SetDeviceFormat");
     }
     // 7c. Block align differs alone
     {

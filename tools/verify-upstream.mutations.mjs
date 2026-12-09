@@ -47,6 +47,7 @@ for (const comparison of [
   'pwfx->Format.nAvgBytesPerSec == hikariTargetAvgBytesPerSec',
   'pwfx->dwChannelMask == hikariTargetChannelMask',
 ]) mutate(setPath, value => value.replace(comparison, 'true'));
+mutate(setPath, value => value.replace('pwfx->Format.nSamplesPerSec = hikariTargetSamplesPerSec;', 'if (false) pwfx->Format.nSamplesPerSec = hikariTargetSamplesPerSec;'));
 mutate(setPath, value => value.replace(/if \(hikariHasExtensibleMask\)\r?\n\t\tpwfx->dwChannelMask = hikariTargetChannelMask;/, 'pwfx->dwChannelMask = hikariTargetChannelMask;'));
 const setupPath = path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp');
 for (let site = 0; site < 4; ++site) mutate(setupPath, value => {

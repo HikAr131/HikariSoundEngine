@@ -25,7 +25,7 @@ an audio device. This is source-level failure reproduction, not field-device pro
 | Both `codedefs.h`, `operatingSystem.cpp` | Error diagnostics use the host logging hook instead of modal windows. |
 | `sndDevicesInit.cpp` | Removes the unused `BladeMP3EncDLL.h` include. MP3 encoding is not compiled or distributed. |
 | `AudioPassthruPrivate.cpp` | Replaces the DSP format/process calls with a host hook that serializes format, parameters and processing and prepends the compatible parametric EQ. The capture/playback loop and DSP mathematics are unchanged. |
-| `sndDevicesSet.cpp` | Every upstream `SetDefaultEndpoint` call passes the host permission gate, including restoration. When allowed, `SND_DEVICES_DEFAULT` checks the live `eRender`/`eConsole` default endpoint and skips `SetDefaultEndpoint` (while retaining handle index updates) if it already matches the target endpoint; lookup failures fall back to the original write. `sndDevicesSetDfxDeviceSampleRateAndChannels` compares the current extensible device format against the target sample rate, channel count, block align, byte rate, and channel mask, and skips `SetDeviceFormat` when all five already match; non-extensible or malformed formats fall back to `SetDeviceFormat` without writing past `WAVEFORMATEX`, and `GetDeviceFormat` failure or NULL output releases `IPolicyConfigVista`. |
+| `sndDevicesSet.cpp` | Every upstream `SetDefaultEndpoint` call passes the host permission gate, including restoration. When allowed, `SND_DEVICES_DEFAULT` checks the live `eRender`/`eConsole` default endpoint and skips `SetDefaultEndpoint` (while retaining handle index updates) if it already matches the target endpoint; lookup failures fall back to the original write. `sndDevicesSetDfxDeviceSampleRateAndChannels` compares the current extensible device format against the target sample rate, channel count, block align, byte rate, and channel mask, and skips `SetDeviceFormat` when all five already match; non-extensible formats or zero/non-byte-aligned `wBitsPerSample` fall back to `SetDeviceFormat` without writing past `WAVEFORMATEX`, and `GetDeviceFormat` failure or NULL output releases `IPolicyConfigVista`. |
 | `sndDevicesDeviceCallbacks.cpp` | Reports default-device changes to the host before the upstream early returns, allowing conflict accounting and yielding. |
 | `sndDevicesImplementDeviceRules.cpp` | Uses the host's explicitly selected physical output after upstream selection. A missing requested endpoint fails closed, allowing fixed and debug output selection without an intermediate system default change. |
 | `sndDevicesSetupDevices.cpp` | Validates float32 sample representation and supported channel layout before caching either endpoint format. Every capture/render `Initialize` call validates the actual fresh mix or closest-match format against the cached format; a mismatch becomes `AUDCLNT_E_UNSUPPORTED_FORMAT` before buffer initialization. The final playback `Initialize` HRESULT, success or failure, is reported to the host through `hikariOnPlaybackInitializeResult` immediately before the upstream failure branch; the upstream retry and park logic is unchanged. |
@@ -136,10 +136,11 @@ virtual endpoint:
   When `pwfx` is a valid `WAVE_FORMAT_EXTENSIBLE` (`cbSize >= 22`, non-zero byte-aligned
   `wBitsPerSample`) whose sample rate, channel count, block align, average bytes per second,
   and channel mask already equal the computed target values, `SetDeviceFormat` is skipped.
-  Any differing field or non-extensible/malformed format falls back to `SetDeviceFormat`
-  (writing `dwChannelMask` only when the extensible mask is present). Offline tests compile
-  the real patched `sndDevicesSet.cpp` with COM fixtures covering same-value skips,
-  field-by-field writes, query failures, and zero COM reference leaks.
+  Any differing field, non-extensible format, or zero/non-byte-aligned `wBitsPerSample`
+  falls back to `SetDeviceFormat` (writing `dwChannelMask` only when the extensible mask
+  is present). Offline tests compile the real patched `sndDevicesSet.cpp` with COM fixtures
+  covering same-value skips, isolated field-by-field writes, query failures, and zero COM
+  reference leaks.
 
 1.1.1 (2026-11-29) adds one host hook to `sndDevicesSetupDevices.cpp` (generated into `patches/01-headless-host.patch`):
 each branch of the final playback setup reports the fresh mix format, the closest match and the cached format first
