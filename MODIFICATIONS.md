@@ -121,7 +121,7 @@ total startup time, a timed-out request and the activity on the main thread, and
 persistent starting state. The protocol stays at version 2. The upstream sources,
 patches, audio processing and driver files are unchanged from 1.1.1.
 
-2026-12-09 updates `sndDevicesSet.cpp` (generated into `patches/01-headless-host.patch`)
+1.1.3 (2026-12-09) updates `sndDevicesSet.cpp` (generated into `patches/01-headless-host.patch`)
 so reinitialization does not emit redundant endpoint-format resets and default-endpoint
 notifications while capture streams (such as NVIDIA Instant Replay) are recording the
 virtual endpoint:
