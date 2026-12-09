@@ -239,7 +239,7 @@ index 5a5256b..098c4eb 100644
  
  			/* Check if thread has been signaled to end */
 diff --git a/audiopassthru/src/sndDevices/sndDevicesSet.cpp b/audiopassthru/src/sndDevices/sndDevicesSet.cpp
-index 95cf0d0..2e5815b 100644
+index 95cf0d0..beb7d99 100644
 --- a/audiopassthru/src/sndDevices/sndDevicesSet.cpp
 +++ b/audiopassthru/src/sndDevices/sndDevicesSet.cpp
 @@ -1,3 +1,4 @@
@@ -255,14 +255,108 @@ index 95cf0d0..2e5815b 100644
  #include "codedefs.h"
  
  /* Standard includes */
-@@ -105,6 +107,7 @@ int PT_DECLSPEC sndDevicesSetDeviceType(PT_HANDLE *hp_sndDevices, int i_deviceTy
+@@ -105,6 +107,37 @@ int PT_DECLSPEC sndDevicesSetDeviceType(PT_HANDLE *hp_sndDevices, int i_deviceTy
  		break;
  
  	case SND_DEVICES_DEFAULT :
 +		if (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;
++		{
++			// Skip redundant default writes when eRender/eConsole already points to the target endpoint.
++			bool hikariAlreadyDefault = false;
++			IMMDeviceEnumerator *pEnumerator = NULL;
++			if (cast_handle->pwszID[device_index_num][0] != L'\0' &&
++				SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL,
++					__uuidof(IMMDeviceEnumerator), (LPVOID *)&pEnumerator)) &&
++				pEnumerator != NULL)
++			{
++				IMMDevice *pDefaultDevice = NULL;
++				if (SUCCEEDED(pEnumerator->GetDefaultAudioEndpoint(eRender, reserved, &pDefaultDevice)) &&
++					pDefaultDevice != NULL)
++				{
++					LPWSTR pwszCurrentDefault = NULL;
++					if (SUCCEEDED(pDefaultDevice->GetId(&pwszCurrentDefault)) && pwszCurrentDefault != NULL)
++					{
++						hikariAlreadyDefault = (_wcsicmp(pwszCurrentDefault, cast_handle->pwszID[device_index_num]) == 0);
++						CoTaskMemFree(pwszCurrentDefault);
++					}
++					pDefaultDevice->Release();
++				}
++				pEnumerator->Release();
++			}
++			if (hikariAlreadyDefault)
++			{
++				cast_handle->priorDefaultDeviceNum = cast_handle->defaultDeviceNum;
++				cast_handle->defaultDeviceNum = device_index_num;
++				return OKAY;
++			}
++		}
  		hr = CoCreateInstance(__uuidof(CPolicyConfigVistaClient), NULL, CLSCTX_ALL,
  			                   __uuidof(IPolicyConfigVista), (LPVOID *)&pPolicyConfig);
  		if (SUCCEEDED(hr))
+@@ -480,31 +513,48 @@ int PT_DECLSPEC sndDevicesSetDfxDeviceSampleRateAndChannels(PT_HANDLE *hp_sndDev
+ 	}
+ 
+ 	// TRUE -> OEM default format, FALSE-> current format.
++	pwfx = NULL;
+ 	hr = pPolicyConfigVista->GetDeviceFormat(cast_handle->pwszID[cast_handle->dfxDeviceNum], FALSE, &pwfx );
+-	if (FAILED(hr))
++	if (FAILED(hr) || pwfx == NULL)
+ 	{
+ 		*ip_resultFlag = SND_DEVICES_DEVICE_GET_FORMAT_FAILED;
++		pPolicyConfigVista->Release();
+ 		SND_DEVICES_SET_STATUS_AND_RETURN_OK(SND_DEVICES_DEVICE_GET_FORMAT_FAILED);
+ 	}
+ 
+-	if( i_sampRateFlag == SND_DEVICES_DFX_SAMP_FREQ_44_1 )
+-		pwfx->Format.nSamplesPerSec = 44100;
+-	else
+-		pwfx->Format.nSamplesPerSec = 48000;
++	// Skip redundant format writes when every field this function sets already matches.
++	const DWORD hikariTargetSamplesPerSec = (i_sampRateFlag == SND_DEVICES_DFX_SAMP_FREQ_44_1) ? 44100 : 48000;
++	const WORD hikariTargetChannels = static_cast<WORD>(iNumChannels);
++	const WORD hikariTargetBlockAlign = static_cast<WORD>(iNumChannels * pwfx->Format.wBitsPerSample / 8);
++	const DWORD hikariTargetAvgBytesPerSec = hikariTargetSamplesPerSec * hikariTargetBlockAlign;
++	const DWORD hikariTargetChannelMask = (iNumChannels == 2) ? 3 : ((iNumChannels == 6) ? 1551 : 1599);
++	const bool hikariHasExtensibleMask =
++		pwfx->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
++		pwfx->Format.cbSize >= (sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
++	if (hikariHasExtensibleMask &&
++		pwfx->Format.wBitsPerSample > 0 &&
++		(pwfx->Format.wBitsPerSample % 8) == 0 &&
++		pwfx->Format.nSamplesPerSec == hikariTargetSamplesPerSec &&
++		pwfx->Format.nChannels == hikariTargetChannels &&
++		pwfx->Format.nBlockAlign == hikariTargetBlockAlign &&
++		pwfx->Format.nAvgBytesPerSec == hikariTargetAvgBytesPerSec &&
++		pwfx->dwChannelMask == hikariTargetChannelMask)
++	{
++		CoTaskMemFree(pwfx);
++		pPolicyConfigVista->Release();
++		return(OKAY);
++	}
+ 
+-	pwfx->Format.nChannels = iNumChannels;
++	pwfx->Format.nSamplesPerSec = hikariTargetSamplesPerSec;
+ 
+-	pwfx->Format.nBlockAlign = iNumChannels * pwfx->Format.wBitsPerSample/8;
++	pwfx->Format.nChannels = hikariTargetChannels;
+ 
+-	pwfx->Format.nAvgBytesPerSec = pwfx->Format.nSamplesPerSec * pwfx->Format.nBlockAlign;
++	pwfx->Format.nBlockAlign = hikariTargetBlockAlign;
+ 
+-	if( iNumChannels == 2 )
+-		pwfx->dwChannelMask = 3;		// Set both stereo channels on
+-	else if( iNumChannels == 6 )
+-		pwfx->dwChannelMask = 1551;	// Seems like for 5.1 channel mask should be 63. But card originally in
+-												// 5.1 would come in with mask of 1551. Setting to 63 causes error.
+-	else
+-		pwfx->dwChannelMask = 1599;	// As in 5.1 case, channel mask has to be different than you would expect.
++	pwfx->Format.nAvgBytesPerSec = hikariTargetAvgBytesPerSec;
++
++	if (hikariHasExtensibleMask)
++		pwfx->dwChannelMask = hikariTargetChannelMask;
+ 
+ 	hr = pPolicyConfigVista->SetDeviceFormat(cast_handle->pwszID[cast_handle->dfxDeviceNum], pwfx, NULL);
+ 	if (FAILED(hr))
 diff --git a/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp b/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp
 index 8546bdf..0bb85f7 100644
 --- a/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp

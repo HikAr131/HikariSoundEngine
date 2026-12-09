@@ -48,8 +48,98 @@ modify('audiopassthru/src/AudioPassthru/AudioPassthruPrivate.cpp', text => {
 });
 modify('audiopassthru/src/sndDevices/sndDevicesSet.cpp', text => {
   text = replaceOne(text, '#include "codedefs.h"', '#include "hikari_upstream_hooks.h"\n#include "codedefs.h"');
-  return replaceOne(text, 'case SND_DEVICES_DEFAULT :',
-    'case SND_DEVICES_DEFAULT :\n\t\tif (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;');
+  text = replaceOne(text, 'case SND_DEVICES_DEFAULT :',
+    'case SND_DEVICES_DEFAULT :\n' +
+    '\t\tif (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;\n' +
+    '\t\t{\n' +
+    '\t\t\t// Skip redundant default writes when eRender/eConsole already points to the target endpoint.\n' +
+    '\t\t\tbool hikariAlreadyDefault = false;\n' +
+    '\t\t\tIMMDeviceEnumerator *pEnumerator = NULL;\n' +
+    '\t\t\tif (cast_handle->pwszID[device_index_num][0] != L\'\\0\' &&\n' +
+    '\t\t\t\tSUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL,\n' +
+    '\t\t\t\t\t__uuidof(IMMDeviceEnumerator), (LPVOID *)&pEnumerator)) &&\n' +
+    '\t\t\t\tpEnumerator != NULL)\n' +
+    '\t\t\t{\n' +
+    '\t\t\t\tIMMDevice *pDefaultDevice = NULL;\n' +
+    '\t\t\t\tif (SUCCEEDED(pEnumerator->GetDefaultAudioEndpoint(eRender, reserved, &pDefaultDevice)) &&\n' +
+    '\t\t\t\t\tpDefaultDevice != NULL)\n' +
+    '\t\t\t\t{\n' +
+    '\t\t\t\t\tLPWSTR pwszCurrentDefault = NULL;\n' +
+    '\t\t\t\t\tif (SUCCEEDED(pDefaultDevice->GetId(&pwszCurrentDefault)) && pwszCurrentDefault != NULL)\n' +
+    '\t\t\t\t\t{\n' +
+    '\t\t\t\t\t\thikariAlreadyDefault = (_wcsicmp(pwszCurrentDefault, cast_handle->pwszID[device_index_num]) == 0);\n' +
+    '\t\t\t\t\t\tCoTaskMemFree(pwszCurrentDefault);\n' +
+    '\t\t\t\t\t}\n' +
+    '\t\t\t\t\tpDefaultDevice->Release();\n' +
+    '\t\t\t\t}\n' +
+    '\t\t\t\tpEnumerator->Release();\n' +
+    '\t\t\t}\n' +
+    '\t\t\tif (hikariAlreadyDefault)\n' +
+    '\t\t\t{\n' +
+    '\t\t\t\tcast_handle->priorDefaultDeviceNum = cast_handle->defaultDeviceNum;\n' +
+    '\t\t\t\tcast_handle->defaultDeviceNum = device_index_num;\n' +
+    '\t\t\t\treturn OKAY;\n' +
+    '\t\t\t}\n' +
+    '\t\t}');
+  return replaceOne(text,
+    '\t// TRUE -> OEM default format, FALSE-> current format.\n' +
+    '\thr = pPolicyConfigVista->GetDeviceFormat(cast_handle->pwszID[cast_handle->dfxDeviceNum], FALSE, &pwfx );\n' +
+    '\tif (FAILED(hr))\n' +
+    '\t{\n' +
+    '\t\t*ip_resultFlag = SND_DEVICES_DEVICE_GET_FORMAT_FAILED;\n' +
+    '\t\tSND_DEVICES_SET_STATUS_AND_RETURN_OK(SND_DEVICES_DEVICE_GET_FORMAT_FAILED);\n' +
+    '\t}\n\n' +
+    '\tif( i_sampRateFlag == SND_DEVICES_DFX_SAMP_FREQ_44_1 )\n' +
+    '\t\tpwfx->Format.nSamplesPerSec = 44100;\n' +
+    '\telse\n' +
+    '\t\tpwfx->Format.nSamplesPerSec = 48000;\n\n' +
+    '\tpwfx->Format.nChannels = iNumChannels;\n\n' +
+    '\tpwfx->Format.nBlockAlign = iNumChannels * pwfx->Format.wBitsPerSample/8;\n\n' +
+    '\tpwfx->Format.nAvgBytesPerSec = pwfx->Format.nSamplesPerSec * pwfx->Format.nBlockAlign;\n\n' +
+    '\tif( iNumChannels == 2 )\n' +
+    '\t\tpwfx->dwChannelMask = 3;\t\t// Set both stereo channels on\n' +
+    '\telse if( iNumChannels == 6 )\n' +
+    '\t\tpwfx->dwChannelMask = 1551;\t// Seems like for 5.1 channel mask should be 63. But card originally in\n' +
+    '\t\t\t\t\t\t\t\t\t\t\t\t// 5.1 would come in with mask of 1551. Setting to 63 causes error.\n' +
+    '\telse\n' +
+    '\t\tpwfx->dwChannelMask = 1599;\t// As in 5.1 case, channel mask has to be different than you would expect.',
+    '\t// TRUE -> OEM default format, FALSE-> current format.\n' +
+    '\tpwfx = NULL;\n' +
+    '\thr = pPolicyConfigVista->GetDeviceFormat(cast_handle->pwszID[cast_handle->dfxDeviceNum], FALSE, &pwfx );\n' +
+    '\tif (FAILED(hr) || pwfx == NULL)\n' +
+    '\t{\n' +
+    '\t\t*ip_resultFlag = SND_DEVICES_DEVICE_GET_FORMAT_FAILED;\n' +
+    '\t\tpPolicyConfigVista->Release();\n' +
+    '\t\tSND_DEVICES_SET_STATUS_AND_RETURN_OK(SND_DEVICES_DEVICE_GET_FORMAT_FAILED);\n' +
+    '\t}\n\n' +
+    '\t// Skip redundant format writes when every field this function sets already matches.\n' +
+    '\tconst DWORD hikariTargetSamplesPerSec = (i_sampRateFlag == SND_DEVICES_DFX_SAMP_FREQ_44_1) ? 44100 : 48000;\n' +
+    '\tconst WORD hikariTargetChannels = static_cast<WORD>(iNumChannels);\n' +
+    '\tconst WORD hikariTargetBlockAlign = static_cast<WORD>(iNumChannels * pwfx->Format.wBitsPerSample / 8);\n' +
+    '\tconst DWORD hikariTargetAvgBytesPerSec = hikariTargetSamplesPerSec * hikariTargetBlockAlign;\n' +
+    '\tconst DWORD hikariTargetChannelMask = (iNumChannels == 2) ? 3 : ((iNumChannels == 6) ? 1551 : 1599);\n' +
+    '\tconst bool hikariHasExtensibleMask =\n' +
+    '\t\tpwfx->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE &&\n' +
+    '\t\tpwfx->Format.cbSize >= (sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));\n' +
+    '\tif (hikariHasExtensibleMask &&\n' +
+    '\t\tpwfx->Format.wBitsPerSample > 0 &&\n' +
+    '\t\t(pwfx->Format.wBitsPerSample % 8) == 0 &&\n' +
+    '\t\tpwfx->Format.nSamplesPerSec == hikariTargetSamplesPerSec &&\n' +
+    '\t\tpwfx->Format.nChannels == hikariTargetChannels &&\n' +
+    '\t\tpwfx->Format.nBlockAlign == hikariTargetBlockAlign &&\n' +
+    '\t\tpwfx->Format.nAvgBytesPerSec == hikariTargetAvgBytesPerSec &&\n' +
+    '\t\tpwfx->dwChannelMask == hikariTargetChannelMask)\n' +
+    '\t{\n' +
+    '\t\tCoTaskMemFree(pwfx);\n' +
+    '\t\tpPolicyConfigVista->Release();\n' +
+    '\t\treturn(OKAY);\n' +
+    '\t}\n\n' +
+    '\tpwfx->Format.nSamplesPerSec = hikariTargetSamplesPerSec;\n\n' +
+    '\tpwfx->Format.nChannels = hikariTargetChannels;\n\n' +
+    '\tpwfx->Format.nBlockAlign = hikariTargetBlockAlign;\n\n' +
+    '\tpwfx->Format.nAvgBytesPerSec = hikariTargetAvgBytesPerSec;\n\n' +
+    '\tif (hikariHasExtensibleMask)\n' +
+    '\t\tpwfx->dwChannelMask = hikariTargetChannelMask;');
 });
 modify('audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp', text => {
   text = replaceOne(text, '#include "codedefs.h"', '#include "hikari_upstream_hooks.h"\n#include "codedefs.h"');

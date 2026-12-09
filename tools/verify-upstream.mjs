@@ -3,6 +3,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const root=path.resolve(import.meta.dirname,'..');
+const stripComments = value => value.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+const functionBody = (source, name) => {
+  const definitions = [...source.matchAll(new RegExp(`\\bint\\s+PT_DECLSPEC\\s+${name}\\s*\\(`, 'g'))];
+  if (definitions.length !== 1) throw new Error(`Expected one definition of ${name}`);
+  const open = source.indexOf('{', definitions[0].index);
+  for (let index = open, depth = 0; open >= 0 && index < source.length; ++index) {
+    const char = source[index];
+    if (char === '"' || char === "'") {
+      for (++index; index < source.length && source[index] !== char; ++index) if (source[index] === '\\') ++index;
+    } else if (char === '{') ++depth;
+    else if (char === '}' && --depth === 0) return {start: open, end: index + 1};
+  }
+  throw new Error(`Unterminated definition of ${name}`);
+};
 const patch=fs.readFileSync(path.join(root,'patches/01-headless-host.patch'),'utf8');
 for(const match of patch.matchAll(/^\+\+\+ b\/(.+)$/gm)) {
   const file=path.join(root,'build/upstream',match[1]);
@@ -22,9 +36,29 @@ for (const name of ['03-capture-gap.patch', '04-worker-shutdown.patch']) {
 }
 const audio=fs.readFileSync(path.join(root,'build/upstream/audiopassthru/src/AudioPassthru/AudioPassthruPrivate.cpp'),'utf8');
 if(!audio.includes('hikariProcessAudio(p_dfx_dsp_') || /p_dfx_dsp_->(?:setSignalFormat|processAudio)\(/.test(audio)) throw new Error('DSP calls must be serialized by host');
-const device=fs.readFileSync(path.join(root,'build/upstream/audiopassthru/src/sndDevices/sndDevicesSet.cpp'),'utf8');
-if(!device.includes('if (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;')) throw new Error('Default-device host gate absent');
-const stripComments = value => value.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+const device = stripComments(fs.readFileSync(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesSet.cpp'), 'utf8'));
+if (!device.includes('if (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;'))
+  throw new Error('Default-device host gate absent');
+const setDeviceType = functionBody(device, 'sndDevicesSetDeviceType');
+const setDeviceTypeBody = device.slice(setDeviceType.start, setDeviceType.end);
+const setDefaultAt = setDeviceTypeBody.indexOf('pPolicyConfig->SetDefaultEndpoint(cast_handle->pwszID[device_index_num], reserved);');
+const defaultSkipMatch = setDeviceTypeBody.match(
+  /if\s*\(\s*!hikariAllowDefaultSwitch\(cast_handle->pwszID\[device_index_num\]\)\s*\)\s*return\s+OKAY;\s*\{\s*bool\s+hikariAlreadyDefault\s*=\s*false;[\s\S]*?GetDefaultAudioEndpoint\(\s*eRender\s*,\s*reserved\s*,\s*&pDefaultDevice\s*\)[\s\S]*?GetId\(\s*&pwszCurrentDefault\s*\)[\s\S]*?hikariAlreadyDefault\s*=\s*\(\s*_wcsicmp\(\s*pwszCurrentDefault\s*,\s*cast_handle->pwszID\[device_index_num\]\s*\)\s*==\s*0\s*\)\s*;\s*CoTaskMemFree\(\s*pwszCurrentDefault\s*\)\s*;\s*\}\s*pDefaultDevice->Release\(\)\s*;\s*\}\s*pEnumerator->Release\(\)\s*;\s*\}\s*if\s*\(\s*hikariAlreadyDefault\s*\)\s*\{\s*cast_handle->priorDefaultDeviceNum\s*=\s*cast_handle->defaultDeviceNum\s*;\s*cast_handle->defaultDeviceNum\s*=\s*device_index_num\s*;\s*return\s+OKAY\s*;\s*\}\s*\}/);
+if (setDefaultAt < 0 || !defaultSkipMatch || defaultSkipMatch.index + defaultSkipMatch[0].length > setDefaultAt)
+  throw new Error('Same-endpoint eRender/eConsole default skip absent or misplaced in sndDevicesSetDeviceType');
+const setFormatFn = functionBody(device, 'sndDevicesSetDfxDeviceSampleRateAndChannels');
+const setFormatBody = device.slice(setFormatFn.start, setFormatFn.end);
+const setFormatAt = setFormatBody.indexOf('pPolicyConfigVista->SetDeviceFormat(cast_handle->pwszID[cast_handle->dfxDeviceNum], pwfx, NULL);');
+const getFormatGuard = setFormatBody.match(
+  /pwfx\s*=\s*NULL\s*;\s*hr\s*=\s*pPolicyConfigVista->GetDeviceFormat\(\s*cast_handle->pwszID\[cast_handle->dfxDeviceNum\]\s*,\s*FALSE\s*,\s*&pwfx\s*\)\s*;\s*if\s*\(\s*FAILED\(\s*hr\s*\)\s*\|\|\s*pwfx\s*==\s*NULL\s*\)\s*\{\s*\*ip_resultFlag\s*=\s*SND_DEVICES_DEVICE_GET_FORMAT_FAILED\s*;\s*pPolicyConfigVista->Release\(\)\s*;\s*SND_DEVICES_SET_STATUS_AND_RETURN_OK\(\s*SND_DEVICES_DEVICE_GET_FORMAT_FAILED\s*\)\s*;\s*\}/);
+const formatSkipMatch = setFormatBody.match(
+  /const\s+bool\s+hikariHasExtensibleMask\s*=\s*pwfx->Format\.wFormatTag\s*==\s*WAVE_FORMAT_EXTENSIBLE\s*&&\s*pwfx->Format\.cbSize\s*>=\s*\(\s*sizeof\(\s*WAVEFORMATEXTENSIBLE\s*\)\s*-\s*sizeof\(\s*WAVEFORMATEX\s*\)\s*\)\s*;\s*if\s*\(\s*hikariHasExtensibleMask\s*&&\s*pwfx->Format\.wBitsPerSample\s*>\s*0\s*&&\s*\(\s*pwfx->Format\.wBitsPerSample\s*%\s*8\s*\)\s*==\s*0\s*&&\s*pwfx->Format\.nSamplesPerSec\s*==\s*hikariTargetSamplesPerSec\s*&&\s*pwfx->Format\.nChannels\s*==\s*hikariTargetChannels\s*&&\s*pwfx->Format\.nBlockAlign\s*==\s*hikariTargetBlockAlign\s*&&\s*pwfx->Format\.nAvgBytesPerSec\s*==\s*hikariTargetAvgBytesPerSec\s*&&\s*pwfx->dwChannelMask\s*==\s*hikariTargetChannelMask\s*\)\s*\{\s*CoTaskMemFree\(\s*pwfx\s*\)\s*;\s*pPolicyConfigVista->Release\(\)\s*;\s*return\(\s*OKAY\s*\)\s*;\s*\}/);
+const maskGuardMatch = setFormatBody.match(/if\s*\(\s*hikariHasExtensibleMask\s*\)\s*pwfx->dwChannelMask\s*=\s*hikariTargetChannelMask\s*;/);
+if (setFormatAt < 0 || !getFormatGuard || !formatSkipMatch || !maskGuardMatch ||
+    getFormatGuard.index + getFormatGuard[0].length > formatSkipMatch.index ||
+    formatSkipMatch.index + formatSkipMatch[0].length > maskGuardMatch.index ||
+    maskGuardMatch.index + maskGuardMatch[0].length > setFormatAt)
+  throw new Error('Same-format skip or format bounds guard absent or misplaced in sndDevicesSetDfxDeviceSampleRateAndChannels');
 const enumeration = stripComments(fs.readFileSync(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevices_GetAll.cpp'), 'utf8'));
 const monitoring = stripComments(fs.readFileSync(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesReInit.cpp'), 'utf8'));
 for (const source of [enumeration, monitoring]) {
@@ -58,19 +92,6 @@ if (initializations.length !== 4 || guarded.length !== initializations.length ||
     guarded.some(match => match[2] !== match[3] ||
       !new RegExp(`,\\s*${match[1]},\\s*NULL\\s*$`).test(match[4])))
   throw new Error('Every WASAPI Initialize call must validate its actual format against the corresponding cached format');
-const functionBody = (source, name) => {
-  const definitions = [...source.matchAll(new RegExp(`\\bint\\s+PT_DECLSPEC\\s+${name}\\s*\\(`, 'g'))];
-  if (definitions.length !== 1) throw new Error(`Expected one definition of ${name}`);
-  const open = source.indexOf('{', definitions[0].index);
-  for (let index = open, depth = 0; open >= 0 && index < source.length; ++index) {
-    const char = source[index];
-    if (char === '"' || char === "'") {
-      for (++index; index < source.length && source[index] !== char; ++index) if (source[index] === '\\') ++index;
-    } else if (char === '{') ++depth;
-    else if (char === '}' && --depth === 0) return {start: open, end: index + 1};
-  }
-  throw new Error(`Unterminated definition of ${name}`);
-};
 const requireHook = (condition, message) => { if (!condition) throw new Error(`Playback Initialize result hook ${message}`); };
 const playback = functionBody(setup, 'sndDevicesFinalSetupPlaybackDevice');
 const hookMentions = [...setup.matchAll(/\bhikariOnPlaybackInitializeResult\b/g)];

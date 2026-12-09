@@ -44,7 +44,7 @@ file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "src/*.cpp" "tests/*.cpp")
 set(DELTA_SOURCES src/delta_profile.cpp src/delta_post.cpp src/footstep_booster.cpp src/boom_compressor.cpp
   src/output_limiter.cpp src/lookahead_limiter.cpp src/resampler.cpp src/wind_canceller.cpp src/wind_fingerprint.cpp
   src/wind_model.cpp src/wind_reference.cpp src/wind_stage.cpp src/wind_tracker.cpp)
-set_source_files_properties(tests/upstream_enumeration_failure_tests.cpp PROPERTIES
+set_source_files_properties(tests/upstream_enumeration_failure_tests.cpp tests/upstream_device_set_tests.cpp PROPERTIES
   COMPILE_OPTIONS "/Zc:strictStrings-;/wd4100;/wd4189;/wd4996")
 add_executable(HikariSoundEngine WIN32 ${HOST_SOURCES} src/version.rc app.manifest)
 target_compile_options(HikariSoundEngine PRIVATE /Brepro /utf-8 /W4 /permissive- /EHsc)

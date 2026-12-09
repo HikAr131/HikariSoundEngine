@@ -25,7 +25,7 @@ an audio device. This is source-level failure reproduction, not field-device pro
 | Both `codedefs.h`, `operatingSystem.cpp` | Error diagnostics use the host logging hook instead of modal windows. |
 | `sndDevicesInit.cpp` | Removes the unused `BladeMP3EncDLL.h` include. MP3 encoding is not compiled or distributed. |
 | `AudioPassthruPrivate.cpp` | Replaces the DSP format/process calls with a host hook that serializes format, parameters and processing and prepends the compatible parametric EQ. The capture/playback loop and DSP mathematics are unchanged. |
-| `sndDevicesSet.cpp` | Every upstream `SetDefaultEndpoint` call passes the host permission gate, including restoration. |
+| `sndDevicesSet.cpp` | Every upstream `SetDefaultEndpoint` call passes the host permission gate, including restoration. When allowed, `SND_DEVICES_DEFAULT` checks the live `eRender`/`eConsole` default endpoint and skips `SetDefaultEndpoint` (while retaining handle index updates) if it already matches the target endpoint; lookup failures fall back to the original write. `sndDevicesSetDfxDeviceSampleRateAndChannels` compares the current extensible device format against the target sample rate, channel count, block align, byte rate, and channel mask, and skips `SetDeviceFormat` when all five already match; non-extensible or malformed formats fall back to `SetDeviceFormat` without writing past `WAVEFORMATEX`, and `GetDeviceFormat` failure or NULL output releases `IPolicyConfigVista`. |
 | `sndDevicesDeviceCallbacks.cpp` | Reports default-device changes to the host before the upstream early returns, allowing conflict accounting and yielding. |
 | `sndDevicesImplementDeviceRules.cpp` | Uses the host's explicitly selected physical output after upstream selection. A missing requested endpoint fails closed, allowing fixed and debug output selection without an intermediate system default change. |
 | `sndDevicesSetupDevices.cpp` | Validates float32 sample representation and supported channel layout before caching either endpoint format. Every capture/render `Initialize` call validates the actual fresh mix or closest-match format against the cached format; a mismatch becomes `AUDCLNT_E_UNSUPPORTED_FORMAT` before buffer initialization. The final playback `Initialize` HRESULT, success or failure, is reported to the host through `hikariOnPlaybackInitializeResult` immediately before the upstream failure branch; the upstream retry and park logic is unchanged. |
@@ -120,6 +120,26 @@ ended, and starts again by itself then. It restores the default device on its ow
 total startup time, a timed-out request and the activity on the main thread, and a
 persistent starting state. The protocol stays at version 2. The upstream sources,
 patches, audio processing and driver files are unchanged from 1.1.1.
+
+2026-12-09 updates `sndDevicesSet.cpp` (generated into `patches/01-headless-host.patch`)
+so reinitialization does not emit redundant endpoint-format resets and default-endpoint
+notifications while capture streams (such as NVIDIA Instant Replay) are recording the
+virtual endpoint:
+- In `sndDevicesSetDeviceType` (`SND_DEVICES_DEFAULT`), after `hikariAllowDefaultSwitch`
+  permits switching, the live `eRender`/`eConsole` default endpoint is queried via
+  `IMMDeviceEnumerator`. When it already matches the target endpoint ID (case-insensitive),
+  `IPolicyConfigVista::SetDefaultEndpoint` is skipped while keeping the handle's
+  `priorDefaultDeviceNum` and `defaultDeviceNum` updates. Any enumeration/query failure
+  or empty ID falls back to the original `SetDefaultEndpoint` call.
+- In `sndDevicesSetDfxDeviceSampleRateAndChannels`, `GetDeviceFormat(..., FALSE, &pwfx)`
+  is checked for `FAILED(hr) || pwfx == NULL` (releasing `IPolicyConfigVista` on error).
+  When `pwfx` is a valid `WAVE_FORMAT_EXTENSIBLE` (`cbSize >= 22`, non-zero byte-aligned
+  `wBitsPerSample`) whose sample rate, channel count, block align, average bytes per second,
+  and channel mask already equal the computed target values, `SetDeviceFormat` is skipped.
+  Any differing field or non-extensible/malformed format falls back to `SetDeviceFormat`
+  (writing `dwChannelMask` only when the extensible mask is present). Offline tests compile
+  the real patched `sndDevicesSet.cpp` with COM fixtures covering same-value skips,
+  field-by-field writes, query failures, and zero COM reference leaks.
 
 1.1.1 (2026-11-29) adds one host hook to `sndDevicesSetupDevices.cpp` (generated into `patches/01-headless-host.patch`):
 each branch of the final playback setup reports the fresh mix format, the closest match and the cached format first

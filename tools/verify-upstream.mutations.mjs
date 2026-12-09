@@ -30,7 +30,24 @@ mutate(enumerationPath, value => value.replace('hr = pDefaultDevice->GetId(&pwsz
 mutate(enumerationPath, value => value.replace('hikariBeginEnumeration();', ''));
 for (let step = 1; step <= 10; ++step) mutate(enumerationPath, value => value.replace(`hikariOnEnumerationFailure(${step}, ${step === 8 || step === 10 ? '0' : 'hr'});`, ''));
 mutate(path.join(root, 'build/upstream/audiopassthru/src/AudioPassthru/AudioPassthruPrivate.cpp'), value => value.replace('hikariProcessAudio(p_dfx_dsp_', 'removedProcessAudio(p_dfx_dsp_'));
-mutate(path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesSet.cpp'), value => value.replace('if (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;', 'if (false) return OKAY;'));
+const setPath = path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesSet.cpp');
+mutate(setPath, value => value.replace('if (!hikariAllowDefaultSwitch(cast_handle->pwszID[device_index_num])) return OKAY;', 'if (false) return OKAY;'));
+mutate(setPath, value => value.replace('if (hikariAlreadyDefault)', 'if (false)'));
+mutate(setPath, value => value.replace('GetDefaultAudioEndpoint(eRender, reserved, &pDefaultDevice)', 'GetDefaultAudioEndpoint(eRender, eMultimedia, &pDefaultDevice)'));
+mutate(setPath, value => value.replace(/cast_handle->priorDefaultDeviceNum = cast_handle->defaultDeviceNum;\r?\n\t\t\t\tcast_handle->defaultDeviceNum = device_index_num;/, 'cast_handle->defaultDeviceNum = device_index_num;'));
+mutate(setPath, value => value.replace('if (FAILED(hr) || pwfx == NULL)', 'if (FAILED(hr))'));
+mutate(setPath, value => value.replace(/\*ip_resultFlag = SND_DEVICES_DEVICE_GET_FORMAT_FAILED;\r?\n\t\tpPolicyConfigVista->Release\(\);/, '*ip_resultFlag = SND_DEVICES_DEVICE_GET_FORMAT_FAILED;'));
+for (const comparison of [
+  'pwfx->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE',
+  'pwfx->Format.wBitsPerSample > 0',
+  '(pwfx->Format.wBitsPerSample % 8) == 0',
+  'pwfx->Format.nSamplesPerSec == hikariTargetSamplesPerSec',
+  'pwfx->Format.nChannels == hikariTargetChannels',
+  'pwfx->Format.nBlockAlign == hikariTargetBlockAlign',
+  'pwfx->Format.nAvgBytesPerSec == hikariTargetAvgBytesPerSec',
+  'pwfx->dwChannelMask == hikariTargetChannelMask',
+]) mutate(setPath, value => value.replace(comparison, 'true'));
+mutate(setPath, value => value.replace(/if \(hikariHasExtensibleMask\)\r?\n\t\tpwfx->dwChannelMask = hikariTargetChannelMask;/, 'pwfx->dwChannelMask = hikariTargetChannelMask;'));
 const setupPath = path.join(root, 'build/upstream/audiopassthru/src/sndDevices/sndDevicesSetupDevices.cpp');
 for (let site = 0; site < 4; ++site) mutate(setupPath, value => {
   let index = 0;
